@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ausgabesprachen-Prüfung",
+    "description": "Prüft Antworten des Assistenten, geschriebene Dateien und Befehlsinhalte gegen die geforderte Sprache und Ausdrucksform und korrigiert oder verweigert die Ausgabe zur Laufzeit."
+  }
+}

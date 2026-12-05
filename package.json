@@ -1,0 +1,15 @@
+{
+  "name": "dsh-output-language-gate",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Runtime output-language gate for DeepSeek Harness: reply corrections, write/command refusals, a composer switch, and deployment defaults",
+  "type": "module",
+  "engines": {
+    "node": ">=24.9"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/easonLiangWorldedtech/dsh-output-language-gate.git"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Contrôle de langue de sortie",
+    "description": "Vérifie les réponses de l'assistant, les fichiers écrits et le contenu des commandes par rapport à la langue et au registre requis, puis corrige ou refuse la sortie à l'exécution."
+  }
+}

@@ -1,0 +1,17 @@
+# Host row: enable the gate shipped disabled by the base bundle.
+- id: output-language-gate
+  disabled: false
+  config:
+    enabled: true
+    defaultLanguage: zh-hk
+    defaultRegister: colloquial
+    replyCorrectionsPerTurn: 2
+    enable: [chat, docs-en, docs-zh, gh-issue-pr]
+    scope:
+      providers: [basalt, ninfer]
+      models: ['Qwen4*', 'qwen*', 'ornith*']
+      workspaces: ['C:/work/**']
+    judge:
+      provider: basalt
+      model: Qwen4-35B-A3B Uncensored NVFP4
+      onError: allow

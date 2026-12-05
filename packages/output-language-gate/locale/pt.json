@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Controle de idioma da saída",
+    "description": "Verifica respostas do assistente, arquivos gravados e conteúdo de comandos em relação ao idioma e registro exigidos, corrigindo ou recusando a saída em tempo de execução."
+  }
+}

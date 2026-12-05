@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Interface de contrôle de langue",
+    "description": "Change la langue contrôlée de la session en cours et définit les valeurs par défaut du déploiement."
+  }
+}

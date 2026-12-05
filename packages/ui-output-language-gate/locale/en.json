@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Language check",
+    "description": "Switches the current session's checked output language and sets the deployment defaults."
+  }
+}

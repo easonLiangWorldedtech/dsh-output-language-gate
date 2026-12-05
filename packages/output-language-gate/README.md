@@ -1,0 +1,133 @@
+---
+description: "Runtime language gate that keeps model-authored replies, file writes, and command payloads in the Session's configured language and register, for users and maintainers choosing or debugging the guard."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-output-language-gate
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Use this package to keep everything the model authors — chat replies, `write`/`edit`/`apply_patch` payloads, and matched shell commands — in the language and register the Session selects. A Session overrides the deployment defaults through `/lang` or the Remote `setSelection`; the gate corrects a failing reply inside the same turn and denies a failing write or command call before its effect runs. Classification is heuristic (script shares, Simplified-only characters, register markers), with an optional LLM judge for gray-zone verdicts.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+### When to choose it
+
+Choose it when the deployment runs a local or small model that drifts to another language and you want per-Session enforcement across reply, write, and command surfaces with a bounded correction budget. Avoid it when every output must be machine-checked rather than corrected (use a deny-only tool wrapper), or when the language depends on prose meaning alone — the heuristic classifier measures scripts, characters, and markers, not semantics.
+
+### Setting it up
+
+Mount the plugin with a config block in the composition:
+
+```yaml
+- name: '@deepseek-ai/dsh-output-language-gate'
+  config:
+    enabled: true
+    defaultLanguage: zh-hk
+    defaultRegister: colloquial
+    replyCorrectionsPerTurn: 2
+    enable: [chat]
+    checks:
+      docs: { surface: write, language: zh-hk, paths: ['docs/**/*.md'] }
+    scope: { providers: [], models: [], workspaces: [] }
+    judge: { provider: mock, model: mock, onError: allow }
+```
+
+The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) lists every accepted field. Per Session, `/lang` selects or clears the requirement: `/lang` shows the effective selection, `/lang off` disables the gate for the Session, `/lang inherit` returns it to the deployment defaults, and `/lang zh-hk formal` pins a language and register. The Remote `setSelection` writes the same projection for client UIs.
+
+### What you get
+
+A reply check that fails prepends one correction UserMessage in the same turn, capped at `replyCorrectionsPerTurn`. A write or command check that fails denies the call before its effect runs with the refusal reason quoted in [Model Experience](#model-experience). `/lang` answers with the effective selection and the available language ids. Judge verdicts and selection writes are recorded as `lang-gate/judge` and `lang-gate/selection` session events.
+
+-----
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+<details>
+<summary>Implementation internals — click to expand</summary>
+
+The Service ([src/index.ts](src/index.ts)) watches three surfaces through documented extension points: `agent/pre-step` prepends the correction before the next model call, `agent/turn-stopping` steers it when the turn ends without one, and `tools/pre-execute` denies the call. Precedence is the Session selection (projection `langGate`, state version 1) over the enabled check's language and register, over the volatile deployment defaults (`defaultLanguage`, `defaultRegister`). Checks compile at load: unknown ids, orphaned configuration, duplicate patterns, and undefined surfaces fail loud. Classification ([src/classify.ts](src/classify.ts)) measures script shares, Simplified-only characters, and register markers against configurable bounds (`classifier`); the optional judge ([src/judge.ts](src/judge.ts)) arbitrates `gray` borderline verdicts or every `always` violation and fails open or closed through its `onError` policy. Scope (`providers`, `models`, `workspaces`) keeps the gate off routes it should not police. Every contribution is registered through `ctx.effect`/`ctx.on`, so HMR disposal removes all listeners.
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+- [Language gate Agent Note](../../../.agents/notes/implemented/architecture/2026-12-06-output-language-gate.md) — why the reply surface corrects while write and command surfaces deny.
+- [guard family map](../README.md) — the sibling loop/tool guards and how the family composes.
+- [Generated configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) — every accepted field of the plugin config.
+
+-----
+
+<a id="model-experience"></a>
+## Model Experience
+
+### Request context and condition
+
+#### What the model sees
+
+When a reply check fails and the per-turn correction budget remains, the gate prepends a correction UserMessage to the next request; when a write or command check fails, the denial reason replaces the call's result. The judge, when configured, receives a single-turn classification request with the fixed system instruction below. Code, identifiers, file paths, commands, and quoted output never count as prose.
+
+##### Correction template
+
+```markdown
+Your previous message to the user was not written in the required language: <label> (measured: <detail>). Rewrite the complete answer in <label>. Keep code, identifiers, file paths, commands, and quoted output exactly as they are. Do not mention this correction.
+```
+
+##### Denial reason template
+
+```markdown
+language gate rejected this call for check "<id>": the text is <detail>; it must be written in <label>. Rewrite the text in <label>. Code, identifiers, paths, commands, and quoted output stay as-is.
+```
+
+##### Judge system instruction
+
+```markdown
+You check whether a piece of text is written in one required language and register. Answer with exactly one word: yes when the text satisfies the requirement, no when it does not. Code, identifiers, file paths, commands, and quoted output do not count as prose.
+```
+
+#### Token effect
+
+Conditional. The correction enters the next request only when a reply check fails and the budget remains; the judge adds one independent single-turn request per `gray` borderline or `always` violation when a judge route is configured. Zero-direct effect when the gate is inactive for the route, the reply passes, or the budget is spent.
+
+#### KV Cache effect
+
+Append-only. The correction appends to the request message list; the system prompt and history prefix stay stable, so reuse breaks only after the append point. The judge request is independent of the turn's cache and never touches it.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- **Heuristic classification** — script-share and marker thresholds can misjudge code-heavy or mixed-script prose; the optional judge narrows but does not eliminate misjudgments. Every bound is a `classifier` Config field.
+- **The reply surface corrects, never blocks** — a final answer that exhausts the per-turn budget stays off-language; only write and command surfaces deny.
+- **Judge latency** — `always` judges every violation with one extra model call; choose `gray` or a fast judge route when latency matters.
+- **Command checks inspect declared captures only** — a command check reads the `commandPattern` capture; commands outside the pattern are unchecked.
+- **Short replies pass** — prose under `classifier.minProseChars` is too short to judge and fails open.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+This Dev Note is working context for maintainers: open questions and directions that are not decided. It is explicitly non-authoritative — shipped behavior, limits, and accepted rationale live in the sections above, the package code, and the linked Agent Notes.
+
+The per-file coverage gate still records defensive branches (projection fallbacks, judge adapter mismatches) as residuals; the integration decides whether to add tests or an allowlist entry. The client picker consumes the `catalog` Remote and the `langGate` projection; its locale copy stays owned by the client package.
+</details>

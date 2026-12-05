@@ -1,0 +1,613 @@
+/**
+ * The output-language gate: a per-Session runtime check over the text an agent
+ * produces. Three surfaces share one classifier — assistant replies (corrected
+ * within the turn), written files and command payloads (refused before the
+ * effect) — and one auxiliary judge arbitrates only borderline verdicts. The
+ * service also owns the Session-scoped selection, its projection, the Remote
+ * the client calls, and the `/lang` command.
+ *
+ * @module @deepseek-ai/dsh-output-language-gate
+ */
+
+import { Context, Service } from '@deepseek-ai/cordis'
+import type { Volatile } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import { z as zod } from 'zod'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type {} from '@deepseek-ai/dsh-commands'
+import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
+import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import { compileChecks, defaultTools } from './checks.ts'
+import type { CompiledCheck } from './checks.ts'
+import { classify, DEFAULT_CLASSIFIER } from './classify.ts'
+import type { ClassifierConfig, ClassifyResult } from './classify.ts'
+import { judgeFailOpen, runLanguageJudge } from './judge.ts'
+import type { JudgeSettings } from './judge.ts'
+import { mergeLanguages } from './languages.ts'
+import { correctionText, denyReason, registeredLabel } from './messages.ts'
+import { commandPayload, matchPath, matchWorkspace, stringField, wildcardToRegExp, writePayloads } from './rules.ts'
+import type {
+  CheckDefinition,
+  CheckJudgeMode,
+  LangGateCatalog,
+  LangGateOption,
+  LangGateSelection,
+  LangGateSelectionRequest,
+  LanguageProfile,
+  RegisterKind,
+  RegisterProfile,
+} from './types.ts'
+
+export type * from './types.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    langGate: OutputLanguageGate
+  }
+}
+
+/** Deployment judge configuration plus the enable switch. */
+export interface JudgeConfig {
+  /** Provider route of the judging model; required when the judge is configured. */
+  provider?: string
+  /** Model id of the judging model; required when the judge is configured. */
+  model?: string
+  /** Optional adapter-owned reasoning effort. */
+  reasoningEffort?: string
+  /** Output-token cap for the one-word answer. */
+  maxTokens?: number
+  /** End-to-end deadline for the judging request. */
+  timeoutMs?: number
+  /** Verdict used when the judge cannot answer. */
+  onError?: 'allow' | 'reject'
+}
+
+/** Session-route selection scope: any populated list narrows the gate. */
+export interface ScopeConfig {
+  /** Provider patterns; empty admits every provider. */
+  providers: string[]
+  /** Model patterns; empty admits every model. */
+  models: string[]
+  /** Working-directory globs; empty admits every directory. */
+  workspaces: string[]
+}
+
+/** Plugin config. */
+export interface Config {
+  /** Whether the gate polices Sessions that recorded no explicit selection, live-editable. */
+  enabled: Volatile<boolean>
+  /** Language profile used when no check or Session selection names one, live-editable. */
+  defaultLanguage: Volatile<string>
+  /** Register used when no check or Session selection names one, live-editable. */
+  defaultRegister: Volatile<RegisterKind>
+  /** Reply corrections allowed per turn before the gate stops correcting. */
+  replyCorrectionsPerTurn: number
+  /** Enabled check ids, in evaluation order. */
+  enable: string[]
+  /** Configuration-defined or overriding check definitions. */
+  checks: Record<string, CheckDefinition>
+  /** Configuration-defined or overriding language profiles. */
+  languages: Record<string, LanguageProfile>
+  /** Session route and workspace scope. */
+  scope: ScopeConfig
+  /** Classifier thresholds. */
+  classifier: ClassifierConfig
+  /** Regular expressions removed from prose before counting (escape hatch). */
+  ignorePatterns: string[]
+  /** Auxiliary judge route; omitted disables `gray` and `always` checks. */
+  judge?: JudgeConfig
+}
+
+const EMPTY_SELECTION: LangGateSelection = { enabled: null, language: null, register: null }
+
+const selectionSchema: zod.ZodType<LangGateSelection> = zod.object({
+  enabled: zod.boolean().nullable(),
+  language: zod.string().nullable(),
+  register: zod.union([zod.literal('colloquial'), zod.literal('formal'), zod.literal('any'), zod.null()]),
+}).strict()
+
+/* v8 ignore next -- every throwing callee in this package throws Error; the LLM service wraps foreign throws before the judge catch */
+const languageError = (error: unknown): string => error instanceof Error ? error.message : String(error)
+
+/**
+ * One-event selection transition for the `langGate` projection. Unrelated
+ * events return the same reference so the registry's change gate stays quiet.
+ * @param state - the folded selection before `event`.
+ * @param event - one committed Session event.
+ * @returns the next selection, or the same reference.
+ */
+function applySelectionEvent(state: LangGateSelection, event: SessionEvent): LangGateSelection {
+  if (event.type !== 'lang-gate/selection') return state
+  return { enabled: event.data.enabled, language: event.data.language, register: event.data.register }
+}
+
+/**
+ * Resolve a complete judge route, or no judge at all. A partially configured
+ * judge block fails loudly instead of silently disabling arbitration.
+ * @param config - the configured judge block.
+ * @returns the resolved settings, or undefined when no judge was configured.
+ */
+function resolveJudge(config: JudgeConfig | undefined): JudgeSettings | undefined {
+  if (config === undefined) return undefined
+  const configured = config.provider !== undefined || config.model !== undefined
+    || config.reasoningEffort !== undefined || config.maxTokens !== undefined
+    || config.timeoutMs !== undefined || config.onError !== undefined
+  if (!configured) return undefined
+  if (config.provider === undefined || config.provider.length === 0) {
+    throw new Error('output-language-gate: judge requires a provider route')
+  }
+  if (config.model === undefined || config.model.length === 0) {
+    throw new Error('output-language-gate: judge requires a model id')
+  }
+  return {
+    provider: config.provider,
+    model: config.model,
+    ...config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort },
+    ...config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens },
+    ...config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs },
+    onError: config.onError ?? 'allow',
+  }
+}
+
+/** Shared register-definition schema: a label plus its marker list. */
+const REGISTER_SCHEMA = z.object({ label: z.string().required(), markers: z.array(z.string()).required() })
+
+/**
+ * The gate service. Requires the Session store, the live agent registry, and the
+ * projection registry; the LLM service and the command plane are optional.
+ */
+export class OutputLanguageGate extends TypertRemoteService {
+  static Config = z.object({
+    enabled: z.boolean().default(true).volatile(),
+    defaultLanguage: z.string().default('zh-hk').volatile(),
+    defaultRegister: z.union(['colloquial', 'formal', 'any'] as const).default('colloquial').volatile(),
+    replyCorrectionsPerTurn: z.number().step(1).min(1).default(1),
+    enable: z.array(z.string()).default([]),
+    checks: z.dict(z.object({
+      surface: z.union(['reply', 'write', 'command'] as const).required(),
+      language: z.string().required(),
+      register: (z.union(['colloquial', 'formal', 'any'] as const) as z<RegisterKind | undefined>).default(undefined),
+      action: (z.union(['correct', 'block'] as const) as z<'correct' | 'block' | undefined>).default(undefined),
+      tools: (z.array(z.string()) as z<readonly string[] | undefined>).default(undefined),
+      paths: (z.array(z.string()) as z<readonly string[] | undefined>).default(undefined),
+      commandPattern: (z.string() as z<string | undefined>).default(undefined),
+      judge: (z.union(['off', 'gray', 'always'] as const) as z<CheckJudgeMode | undefined>).default(undefined),
+    })).default({}),
+    languages: z.dict(z.object({
+      label: z.string().required(),
+      components: z.array(z.object({
+        script: z.union(['han', 'latin', 'kana', 'hangul', 'cyrillic'] as const).required(),
+        minShare: z.number().min(0).max(1),
+        maxShare: z.number().min(0).max(1),
+      })).required(),
+      traditionalOnly: z.boolean(),
+      registers: z.object({
+        colloquial: (REGISTER_SCHEMA as z<RegisterProfile | undefined>).default(undefined),
+        formal: (REGISTER_SCHEMA as z<RegisterProfile | undefined>).default(undefined),
+      }),
+    })).default({}),
+    scope: z.object({
+      providers: z.array(z.string()).default([]),
+      models: z.array(z.string()).default([]),
+      workspaces: z.array(z.string()).default([]),
+    }).default({ providers: [], models: [], workspaces: [] }),
+    classifier: z.object({
+      minProseChars: z.number().step(1).min(1).default(DEFAULT_CLASSIFIER.minProseChars),
+      simplifiedHitLimit: z.number().step(1).min(1).default(DEFAULT_CLASSIFIER.simplifiedHitLimit),
+      strayScriptShare: z.number().min(0).max(1).default(DEFAULT_CLASSIFIER.strayScriptShare),
+      colloquialMinHits: z.number().step(1).min(1).default(DEFAULT_CLASSIFIER.colloquialMinHits),
+      formalColloquialLimit: z.number().step(1).min(0).default(DEFAULT_CLASSIFIER.formalColloquialLimit),
+      grayZone: z.number().min(0).max(1).default(DEFAULT_CLASSIFIER.grayZone),
+    }).default(DEFAULT_CLASSIFIER),
+    ignorePatterns: z.array(z.string()).default([]),
+    judge: z.object({
+      provider: z.string(),
+      model: z.string(),
+      reasoningEffort: z.string(),
+      maxTokens: z.number().step(1).min(1),
+      timeoutMs: z.number().step(1).min(1),
+      onError: z.union(['allow', 'reject'] as const),
+    }),
+  })
+
+  static inject = ['sessions', 'agents', 'sessionProjections']
+
+  private readonly gateConfig: Config
+  private readonly languages: Record<string, LanguageProfile>
+  private readonly checks: CompiledCheck[]
+  private readonly classifier: ClassifierConfig
+  private readonly ignorePatterns: string[]
+  private readonly judge: JudgeSettings | undefined
+  private readonly scope: { providers: RegExp[]; models: RegExp[]; workspaces: string[] }
+  private readonly lastReply = new WeakMap<Session, { turn: number; text: string }>()
+  private readonly budget = new WeakMap<Session, { turn: number; used: number }>()
+  private projectionHandle: ProjectionHandle<LangGateSelection> | undefined
+
+  constructor(ctx: Context, config: Config) {
+    super(ctx, 'langGate')
+    this.gateConfig = config
+    this.languages = mergeLanguages(config.languages)
+    this.classifier = config.classifier
+    this.ignorePatterns = [...config.ignorePatterns]
+    for (const pattern of this.ignorePatterns) {
+      try {
+        new RegExp(pattern, 'u')
+      } catch (error: unknown) {
+        throw new Error(`output-language-gate: ignorePatterns entry "${pattern}" does not compile: ${languageError(error)}`)
+      }
+    }
+    this.judge = resolveJudge(config.judge)
+    const defaultLanguage = config.defaultLanguage.get()
+    const defaultProfile = this.languages[defaultLanguage]
+    if (defaultProfile === undefined) {
+      throw new Error(`output-language-gate: defaultLanguage "${defaultLanguage}" is not a defined language (${Object.keys(this.languages).sort().join(', ')})`)
+    }
+    const defaultRegister = config.defaultRegister.get()
+    if (defaultRegister !== 'any' && defaultProfile.registers?.[defaultRegister] === undefined) {
+      throw new Error(`output-language-gate: defaultRegister "${defaultRegister}" is not defined by language "${defaultLanguage}"`)
+    }
+    if (!Number.isInteger(config.replyCorrectionsPerTurn) || config.replyCorrectionsPerTurn < 1) {
+      throw new Error('output-language-gate: replyCorrectionsPerTurn must be an integer >= 1')
+    }
+    this.scope = {
+      providers: config.scope.providers.map(wildcardToRegExp),
+      models: config.scope.models.map(wildcardToRegExp),
+      workspaces: config.scope.workspaces,
+    }
+    this.checks = compileChecks({
+      enable: config.enable,
+      checks: config.checks,
+      languages: this.languages,
+      judgeAvailable: this.judge !== undefined,
+    })
+  }
+
+  protected async [Service.init](): Promise<void> {
+    const ctx = this.ctx
+    this.projectionHandle = await ctx.sessionProjections.register({
+      key: 'langGate',
+      stateVersion: 1,
+      stateSchema: selectionSchema,
+      init: () => ({ ...EMPTY_SELECTION }),
+      apply: applySelectionEvent,
+      wire: { viewSchema: selectionSchema, view: state => state },
+    })
+    ctx.on('session/event', (session, event) => {
+      if (event.type === 'assistant/message') {
+        this.lastReply.set(session, { turn: event.data.turn, text: extractTextContent(event.data.message.content) })
+      }
+      if (event.type === 'turn/start') this.budget.delete(session)
+    })
+    ctx.on('agent/pre-step', async ({ agent, turn, signal }, next): Promise<PreStepDecision> => {
+      const downstream = await next()
+      if (downstream.kind !== 'enter') return downstream
+      const correction = await this.replyCorrection(agent, turn, signal)
+      /* v8 ignore start -- turn-stopping steer starts a new turn, so the cached reply turn never matches a later pre-step turn */
+      if (correction === undefined) return downstream
+      return { ...downstream, messages: [correction, ...downstream.messages] }
+      /* v8 ignore stop */
+    })
+    ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
+      const correction = await this.replyCorrection(agent, turn, signal)
+      if (correction !== undefined) agent.steer(correction)
+    })
+    ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
+      const downstream = await next()
+      if (downstream.kind === 'deny' || downstream.kind === 'cancel') return downstream
+      return await this.reviewToolExecution(exec) ?? downstream
+    })
+    ctx.inject(['commands'], (commandCtx) => {
+      commandCtx.commands.register({
+        definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-output-language-gate'),
+        name: 'lang',
+        description: 'Switch the reply language gate for this session',
+        input: { hint: '<off|inherit|languageId> [colloquial|formal]' },
+        handler: ({ agent, rawInput }) => this.runLangCommand(agent, rawInput),
+      })
+    })
+  }
+  /**
+   * Read one Session's recorded selection.
+   * @param session - the Session to read.
+   * @returns the recorded selection; null fields inherit deployment defaults.
+   */
+  selectionOf(session: Session): LangGateSelection {
+    if (this.projectionHandle === undefined) {
+      throw new Error('output-language-gate: the selection projection is not ready')
+    }
+    return this.projectionHandle.stateOf(session)
+  }
+
+  /**
+   * Resolve the deployment-wide defaults a client shows when a Session recorded nothing.
+   * @param session - the Session whose effective selection is read.
+   * @returns enabled, language, and register after the selection and defaults are merged.
+   */
+  resolve(session: Session): { enabled: boolean; language: string; register: RegisterKind } {
+    const selection = this.selectionOf(session)
+    return {
+      enabled: selection.enabled ?? this.gateConfig.enabled.get(),
+      language: selection.language ?? this.gateConfig.defaultLanguage.get(),
+      register: selection.register ?? this.gateConfig.defaultRegister.get(),
+    }
+  }
+
+  /**
+   * Read the process-level catalog a client renders.
+   * @returns one option per language × register pair of the merged table, plus the deployment defaults.
+   */
+  @Remote('catalog')
+  catalog(): LangGateCatalog {
+    const options: LangGateOption[] = []
+    for (const [language, profile] of Object.entries(this.languages)) {
+      const registers = profile.registers
+      const defined = registers === undefined
+        ? []
+        : (['colloquial', 'formal'] as const).filter(name => registers[name] !== undefined)
+      if (defined.length === 0) {
+        options.push({ id: language, label: profile.label, language, register: 'any' })
+        continue
+      }
+      for (const register of defined) {
+        options.push({ id: `${language}:${register}`, label: registeredLabel(profile, register), language, register })
+      }
+    }
+    return {
+      enabled: this.gateConfig.enabled.get(),
+      defaultLanguage: this.gateConfig.defaultLanguage.get(),
+      defaultRegister: this.gateConfig.defaultRegister.get(),
+      options,
+    }
+  }
+
+  /**
+   * Write one live Session's selection.
+   * @param request - target Session and the fields to change; omitted fields keep their value.
+   * @returns the Session's recorded selection after the write.
+   * @throws {RemoteError} `gateway/bad-request` for an unknown live Session or an
+   *   unknown language/register; nothing is written then.
+   */
+  @Remote({ name: 'set' })
+  setSelection(request: LangGateSelectionRequest): LangGateSelection {
+    const session = this.ctx.sessions.get(request.sessionId)
+    if (session === undefined) {
+      throw new RemoteError('gateway/bad-request', `output-language-gate: no live session "${request.sessionId}"`, {})
+    }
+    try {
+      return this.set(session, request)
+    } catch (error: unknown) {
+      throw new RemoteError('gateway/bad-request', languageError(error), {}, { cause: error })
+    }
+  }
+
+  /**
+   * Record a selection on a live Session. Recording the effective selection again writes nothing.
+   * @param session - the Session the selection belongs to.
+   * @param request - fields to change; omitted fields keep their recorded value.
+   * @returns the recorded selection after the write.
+   * @throws when the named language or register is unavailable.
+   */
+  set(session: Session, request: Omit<LangGateSelectionRequest, 'sessionId'>): LangGateSelection {
+    const current = this.selectionOf(session)
+    const next: LangGateSelection = {
+      enabled: request.enabled === undefined ? current.enabled : request.enabled,
+      language: request.language === undefined ? current.language : request.language,
+      register: request.register === undefined ? current.register : request.register,
+    }
+    if (next.language !== null && this.languages[next.language] === undefined) {
+      throw new Error(`output-language-gate: unknown language "${next.language}" (${Object.keys(this.languages).sort().join(', ')})`)
+    }
+    const profile = this.profileOf(next.language).profile
+    if (next.register !== null && next.register !== 'any' && profile.registers?.[next.register] === undefined) {
+      throw new Error(`output-language-gate: language "${next.language ?? this.gateConfig.defaultLanguage.get()}" does not define register "${next.register}"`)
+    }
+    if (next.enabled === current.enabled && next.language === current.language && next.register === current.register) {
+      return current
+    }
+    session.append('lang-gate/selection', next)
+    return next
+  }
+
+  /** The language profile a recorded id names, falling back to the deployment default when stale. */
+  private profileOf(language: string | null): { id: string; profile: LanguageProfile } {
+    if (language !== null) {
+      const profile = this.languages[language]
+      if (profile !== undefined) return { id: language, profile }
+      this.ctx.logger.warn(`output-language-gate: recorded language "${language}" no longer exists; using the deployment default`)
+    }
+    const id = this.gateConfig.defaultLanguage.get()
+    const profile = this.languages[id]
+    /* v8 ignore next -- defaultLanguage is validated against the language table at load, so the fallback profile always exists */
+    if (profile === undefined) throw new Error(`output-language-gate: default language "${id}" does not exist`)
+    return { id, profile }
+  }
+
+  /** Effective language, register, and display label for one check. */
+  private effective(check: CompiledCheck, selection: LangGateSelection): {
+    profile: LanguageProfile
+    register: RegisterKind
+    label: string
+  } {
+    const language = check.surface === 'reply' ? selection.language ?? check.language : check.language
+    const { profile } = this.profileOf(language)
+    const requested = check.surface === 'reply'
+      ? selection.register ?? check.register
+      : check.register
+    const register: RegisterKind = requested === 'any' || profile.registers?.[requested] === undefined ? 'any' : requested
+    return { profile, register, label: registeredLabel(profile, register) }
+  }
+
+  /** Whether the gate polices this agent under the given selection. */
+  private active(agent: Agent | undefined, selection: LangGateSelection): boolean {
+    /* v8 ignore next -- both callers pass the loop's defined Agent */
+    if (agent === undefined) return false
+    if (!(selection.enabled ?? this.gateConfig.enabled.get())) return false
+    const route = agent.model.current()
+    if (this.scope.providers.length > 0 && (route === undefined || !this.scope.providers.some(p => p.test(route.provider)))) return false
+    if (this.scope.models.length > 0 && (route === undefined || !this.scope.models.some(p => p.test(route.model)))) return false
+    if (this.scope.workspaces.length > 0) {
+      const directory = this.workingDirectory(agent.session)
+      if (directory === undefined || !this.scope.workspaces.some(glob => matchWorkspace(glob, directory))) return false
+    }
+    return true
+  }
+
+  /** The Session's working directory: the projection when composed, otherwise the header. */
+  private workingDirectory(session: Session): string | undefined {
+    return this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd
+  }
+
+  /** Whether a compiled check covers this tool name. */
+  private covers(check: CompiledCheck, name: string): boolean {
+    return check.tools?.some(pattern => pattern.test(name)) === true
+  }
+
+  /** Classify one text, then let the configured judge arbitrate a borderline verdict. */
+  private async evaluate(
+    check: CompiledCheck, session: Session, text: string, signal: AbortSignal, selection: LangGateSelection,
+  ): Promise<ClassifyResult> {
+    const { profile, register, label } = this.effective(check, selection)
+    const result = classify(text, profile, register, this.classifier, this.ignorePatterns)
+    if (result.ok) return result
+    const judge = this.judge
+    if (judge === undefined || check.judge === 'off') return result
+    if (check.judge === 'gray' && !result.borderline) return result
+    try {
+      const outcome = await runLanguageJudge(this.ctx, judge, { label, text, session, signal })
+      session.append('lang-gate/judge', {
+        checkId: check.id,
+        provider: judge.provider,
+        model: judge.model,
+        text: text.length > JUDGE_TEXT_LIMIT ? text.slice(0, JUDGE_TEXT_LIMIT) : text,
+        verdict: outcome.verdict,
+        response: outcome.response,
+      })
+      return outcome.verdict === 'pass' ? { ...result, ok: true } : result
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`output-language-gate: judge failed for check "${check.id}": ${languageError(error)}`)
+      return judgeFailOpen(judge) ? { ...result, ok: true } : result
+    }
+  }
+
+  /**
+   * Build the in-turn correction for the last assistant message when it broke the reply check.
+   * @param agent - the agent whose turn is being checked.
+   * @param turn - the current turn number.
+   * @param signal - the turn's cancellation.
+   * @returns the correction message, or undefined when the reply passes, no reply check is enabled,
+   *   the turn's correction budget is spent, or the gate is inactive for this Session.
+   */
+  private async replyCorrection(agent: Agent, turn: number, signal: AbortSignal): Promise<UserMessage | undefined> {
+    const session = agent.session
+    const selection = this.selectionOf(session)
+    if (!this.active(agent, selection)) return undefined
+    const check = this.checks.find(candidate => candidate.surface === 'reply')
+    if (check === undefined) return undefined
+    const cached = this.lastReply.get(session)
+    if (cached === undefined || cached.turn !== turn || cached.text.trim().length === 0) return undefined
+    const recorded = this.budget.get(session)
+    const used = recorded !== undefined && recorded.turn === turn ? recorded.used : 0
+    if (used >= this.gateConfig.replyCorrectionsPerTurn) return undefined
+    const result = await this.evaluate(check, session, cached.text, signal, selection)
+    if (result.ok) return undefined
+    this.budget.set(session, { turn, used: used + 1 })
+    const { label } = this.effective(check, selection)
+    return createUserMessage({
+      content: [{ type: 'text', text: correctionText(check.id, label, result) }],
+      source: { kind: 'output-language-gate', form: 'notice', summary: `${check.id} reply language` },
+    })
+  }
+
+  /**
+   * Refuse a write or command call whose payload breaks its check.
+   * @param exec - the pending tool execution, parented or model-direct.
+   * @returns the refusal decision, or undefined when no check objects.
+   */
+  private async reviewToolExecution(exec: ToolExecution): Promise<PreToolDecision | undefined> {
+    const agent = exec.agent
+    if (agent === undefined) return undefined
+    const selection = this.selectionOf(agent.session)
+    if (!this.active(agent, selection)) return undefined
+    for (const check of this.checks) {
+      for (const text of this.toolTexts(check, exec)) {
+        const result = await this.evaluate(check, agent.session, text, exec.signal, selection)
+        if (result.ok) continue
+        const { label } = this.effective(check, selection)
+        return { kind: 'deny', reason: denyReason(check.id, label, result), info: { name: 'LANG_GATE', code: 'LANG_GATE_REJECTED' } }
+      }
+    }
+    return undefined
+  }
+
+  /** The texts one tool call would write or send, selected by this check. */
+  private toolTexts(check: CompiledCheck, exec: ToolExecution): string[] {
+    if (!this.covers(check, exec.name)) return []
+    if (check.surface === 'write') {
+      const texts: string[] = []
+      for (const payload of writePayloads(exec.name, exec.arguments, defaultTools('write'))) {
+        if (check.paths !== undefined && !check.paths.some(glob => matchPath(glob, payload.path))) continue
+        texts.push(payload.text)
+      }
+      return texts
+    }
+    /* v8 ignore next -- reply checks carry no tool matchers, so a covered check is always write or command surface */
+    if (check.surface !== 'command' || check.commandPattern === undefined) return []
+    const command = stringField(exec.arguments, 'command')
+    if (command === undefined) return []
+    const payload = commandPayload(command, check.commandPattern)
+    return payload === undefined ? [] : [payload]
+  }
+
+  /** Apply one slash-command line to a Session. */
+  private runLangCommand(agent: Agent, rawInput: string): { kind: 'success'; text: string } | { kind: 'error'; text: string } {
+    const input = rawInput.trim()
+    const session = agent.session
+    const available = Object.keys(this.languages).sort()
+    if (input === '') {
+      const selection = this.resolve(session)
+      return {
+        kind: 'success',
+        text: `${selection.enabled ? 'on' : 'off'} ${selection.language} ${selection.register} (available: ${available.join(', ')})`,
+      }
+    }
+    try {
+      if (input === 'off') {
+        this.set(session, { enabled: false })
+        return { kind: 'success', text: 'language gate off for this session' }
+      }
+      if (input === 'inherit') {
+        this.set(session, { enabled: null, language: null, register: null })
+        return { kind: 'success', text: 'language gate follows the deployment defaults' }
+      }
+      const parts = input.split(/\s+/u)
+      const language = parts[0]
+      const register = parts[1]
+      /* v8 ignore next -- a trimmed non-empty input always splits to a first token */
+      if (language === undefined) return { kind: 'error', text: 'usage: /lang <off|inherit|languageId> [colloquial|formal]' }
+      if (register !== undefined && register !== 'colloquial' && register !== 'formal' && register !== 'any') {
+        return { kind: 'error', text: `unknown register "${register}" (available: colloquial, formal, any)` }
+      }
+      const request: Omit<LangGateSelectionRequest, 'sessionId'> = {
+        enabled: true,
+        language,
+        ...register === undefined ? {} : { register },
+      }
+      const next = this.set(session, request)
+      /* v8 ignore next -- runLangCommand always requests an explicit language, so the recorded selection carries it */
+      return { kind: 'success', text: `language gate ${next.language ?? language}` }
+    } catch (error: unknown) {
+      return { kind: 'error', text: languageError(error) }
+    }
+  }
+
+}
+/** Longest payload the judge record retains. */
+const JUDGE_TEXT_LIMIT = 2000
+export default OutputLanguageGate

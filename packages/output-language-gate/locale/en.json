@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Output language gate",
+    "description": "Checks assistant replies, written files, and command payloads against a required language and register, correcting or refusing off-language output at runtime."
+  }
+}

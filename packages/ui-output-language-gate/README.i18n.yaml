@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-output-language-gate/README.md
+/:
+  en: 1e6c680c9c57ed64
+  zh: d88e36c31f14a964
+/deepseek-ai-dsh-client-ui-output-language-gate:
+  en: 01cd1350f762ddc2
+  zh: d5dfceba94c1d05a
+/deepseek-ai-dsh-client-ui-output-language-gate/summary:
+  en: 8b9529d8d8dfb34a
+  zh: 08b6f8586da2e4a3
+/deepseek-ai-dsh-client-ui-output-language-gate/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 3eaa889f39470150
+/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package:
+  en: b31aa86d8c289639
+  zh: 4d8fea93d8d8ff70
+/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-composer-chip:
+  en: 25e0088c90bfe34a
+  zh: ab5fc59dbf066328
+/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-settings-row:
+  en: ea710a24e01ad754
+  zh: ef33f12839f383ce
+/deepseek-ai-dsh-client-ui-output-language-gate/understand-the-implementation:
+  en: 21e8065377755a5b
+  zh: ae6036b466ab213e
+/deepseek-ai-dsh-client-ui-output-language-gate/further-exploration:
+  en: 6a49b1a2eba77074
+  zh: e588727948304f05
+/deepseek-ai-dsh-client-ui-output-language-gate/model-experience:
+  en: f08b3806071aa46d
+  zh: 959200147d443086
+/deepseek-ai-dsh-client-ui-output-language-gate/model-experience/kv-cache-effect:
+  en: 42e806a96caf370a
+  zh: b46fa0a3158f1f8d
+/deepseek-ai-dsh-client-ui-output-language-gate/known-limitations-and-deferred-work:
+  en: bda390760c4ae369
+  zh: 810e782082cf7326
+/deepseek-ai-dsh-client-ui-output-language-gate/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98
