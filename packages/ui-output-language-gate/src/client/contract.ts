@@ -38,4 +38,8 @@ export const LANG_GATE_FIELDS = {
   enabled: ['enabled'],
   defaultLanguage: ['defaultLanguage'],
   defaultRegister: ['defaultRegister'],
+  enable: ['enable'],
+  providers: ['scope', 'providers'],
+  models: ['scope', 'models'],
+  workspaces: ['scope', 'workspaces'],
 } satisfies Record<string, string[]>

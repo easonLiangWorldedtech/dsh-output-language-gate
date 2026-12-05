@@ -114,3 +114,20 @@ export function registerLabel(register: RegisterKind, t: Translate): string {
     : register === 'formal' ? t('register.formal')
       : t('register.any')
 }
+
+/**
+ * Split one pattern draft into the stored list.
+ * @param text - the draft a user typed or committed.
+ * @returns trimmed tokens in order, without empty or repeated entries.
+ */
+export function parsePatterns(text: string): string[] {
+  const seen = new Set<string>()
+  const patterns: string[] = []
+  for (const token of text.split(/[\s,]+/)) {
+    const trimmed = token.trim()
+    if (trimmed === '' || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    patterns.push(trimmed)
+  }
+  return patterns
+}

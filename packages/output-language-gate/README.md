@@ -20,9 +20,10 @@ Use this package to keep everything the model authors — chat replies, `write`/
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
 
------
+---
 
 <a id="use-this-package"></a>
+
 ## Use this package
 
 ### When to choose it
@@ -34,7 +35,7 @@ Choose it when the deployment runs a local or small model that drifts to another
 Mount the plugin with a config block in the composition:
 
 ```yaml
-- name: '@deepseek-ai/dsh-output-language-gate'
+- name: "@deepseek-ai/dsh-output-language-gate"
   config:
     enabled: true
     defaultLanguage: zh-hk
@@ -42,41 +43,46 @@ Mount the plugin with a config block in the composition:
     replyCorrectionsPerTurn: 2
     enable: [chat]
     checks:
-      docs: { surface: write, language: zh-hk, paths: ['docs/**/*.md'] }
+      docs: { surface: write, language: zh-hk, paths: ["docs/**/*.md"] }
     scope: { providers: [], models: [], workspaces: [] }
     judge: { provider: mock, model: mock, onError: allow }
 ```
 
-The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) lists every accepted field. Per Session, `/lang` selects or clears the requirement: `/lang` shows the effective selection, `/lang off` disables the gate for the Session, `/lang inherit` returns it to the deployment defaults, and `/lang zh-hk formal` pins a language and register. The Remote `setSelection` writes the same projection for client UIs.
+A check's `paths` globs select the written files it inspects: positive globs decide the candidates, and a glob starting with `!` excludes them. The built-in `docs-en` check carries `!*.zh.md`, so Chinese README files stay outside the English rule.
+
+The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) lists every accepted field. `enable` and the three `scope` lists (`providers`, `models`, `workspaces`) are volatile like `enabled`, `defaultLanguage`, and `defaultRegister`: edit them live from Settings and the next decision reads the committed value. A live `enable` edit recompiles the check list leniently — an unknown or duplicated id is skipped with a warning — and the `catalog` Remote's `checks` field lists every check id the deployment can enable. Per Session, `/lang` selects or clears the requirement: `/lang` shows the effective selection, `/lang off` disables the gate for the Session, `/lang inherit` returns it to the deployment defaults, and `/lang zh-hk formal` pins a language and register. The Remote `setSelection` writes the same projection for client UIs.
 
 ### What you get
 
 A reply check that fails prepends one correction UserMessage in the same turn, capped at `replyCorrectionsPerTurn`. A write or command check that fails denies the call before its effect runs with the refusal reason quoted in [Model Experience](#model-experience). `/lang` answers with the effective selection and the available language ids. Judge verdicts and selection writes are recorded as `lang-gate/judge` and `lang-gate/selection` session events.
 
------
+---
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The Service ([src/index.ts](src/index.ts)) watches three surfaces through documented extension points: `agent/pre-step` prepends the correction before the next model call, `agent/turn-stopping` steers it when the turn ends without one, and `tools/pre-execute` denies the call. Precedence is the Session selection (projection `langGate`, state version 1) over the enabled check's language and register, over the volatile deployment defaults (`defaultLanguage`, `defaultRegister`). Checks compile at load: unknown ids, orphaned configuration, duplicate patterns, and undefined surfaces fail loud. Classification ([src/classify.ts](src/classify.ts)) measures script shares, Simplified-only characters, and register markers against configurable bounds (`classifier`); the optional judge ([src/judge.ts](src/judge.ts)) arbitrates `gray` borderline verdicts or every `always` violation and fails open or closed through its `onError` policy. Scope (`providers`, `models`, `workspaces`) keeps the gate off routes it should not police. Every contribution is registered through `ctx.effect`/`ctx.on`, so HMR disposal removes all listeners.
+The Service ([src/index.ts](src/index.ts)) watches three surfaces through documented extension points: `agent/pre-step` prepends the correction before the next model call, `agent/turn-stopping` steers it when the turn ends without one, and `tools/pre-execute` denies the call. Precedence is the Session selection (projection `langGate`, state version 1) over the enabled check's language and register, over the volatile deployment defaults (`defaultLanguage`, `defaultRegister`). Checks compile at load: unknown ids, orphaned configuration, duplicate patterns, and undefined surfaces fail loud. After a live `enable` edit the list recompiles leniently — unknown and duplicated ids are skipped with a warning — and `scope` is read per decision, so both follow Settings writes without a remount. Classification ([src/classify.ts](src/classify.ts)) measures script shares, Simplified-only characters, and register markers against configurable bounds (`classifier`); the optional judge ([src/judge.ts](src/judge.ts)) arbitrates `gray` borderline verdicts or every `always` violation and fails open or closed through its `onError` policy. Scope (`providers`, `models`, `workspaces`) keeps the gate off routes it should not police. Every contribution is registered through `ctx.effect`/`ctx.on`, so HMR disposal removes all listeners.
 
 </details>
 
------
+---
 
 <a id="further-exploration"></a>
+
 ## Further Exploration
 
 - [Language gate Agent Note](../../../.agents/notes/implemented/architecture/2026-12-06-output-language-gate.md) — why the reply surface corrects while write and command surfaces deny.
 - [guard family map](../README.md) — the sibling loop/tool guards and how the family composes.
 - [Generated configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) — every accepted field of the plugin config.
 
------
+---
 
 <a id="model-experience"></a>
+
 ## Model Experience
 
 ### Request context and condition
@@ -122,6 +128,7 @@ Append-only. The correction appends to the request message list; the system prom
 - **Short replies pass** — prose under `classifier.minProseChars` is too short to judge and fails open.
 
 <a id="dev-note"></a>
+
 ### Dev Note
 
 <details>

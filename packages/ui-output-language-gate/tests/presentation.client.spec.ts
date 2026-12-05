@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LangGateOption } from '../src/client/contract.ts'
 import {
-  choiceOf, customChoiceId, customSelectionOf, INHERIT_CHOICE, labelOf, OFF_CHOICE, registerLabel, selectionOf,
+  choiceOf, customChoiceId, customSelectionOf, INHERIT_CHOICE, labelOf, OFF_CHOICE, parsePatterns, registerLabel, selectionOf,
 } from '../src/client/presentation.ts'
 import { zh } from '../src/client/locales.ts'
 
@@ -56,5 +56,14 @@ describe('language gate presentation', () => {
     expect(registerLabel('colloquial', t)).toBe(zh['register.colloquial'])
     expect(registerLabel('formal', t)).toBe(zh['register.formal'])
     expect(registerLabel('any', t)).toBe(zh['register.any'])
+  })
+
+  it('splits a pattern draft into trimmed, deduplicated tokens', () => {
+    expect(parsePatterns('deepseek*, openai*')).toEqual(['deepseek*', 'openai*'])
+    expect(parsePatterns('  a   b\tc  ')).toEqual(['a', 'b', 'c'])
+    expect(parsePatterns('a, a, b')).toEqual(['a', 'b'])
+    expect(parsePatterns('a\nb,c')).toEqual(['a', 'b', 'c'])
+    expect(parsePatterns('')).toEqual([])
+    expect(parsePatterns('   ')).toEqual([])
   })
 })

@@ -24,7 +24,7 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { compileChecks, defaultTools } from './checks.ts'
+import { BUILTIN_CHECKS, compileChecks, compileChecksLive, defaultTools } from './checks.ts'
 import type { CompiledCheck } from './checks.ts'
 import { classify, DEFAULT_CLASSIFIER } from './classify.ts'
 import type { ClassifierConfig, ClassifyResult } from './classify.ts'
@@ -32,7 +32,7 @@ import { judgeFailOpen, runLanguageJudge } from './judge.ts'
 import type { JudgeSettings } from './judge.ts'
 import { mergeLanguages } from './languages.ts'
 import { correctionText, denyReason, registeredLabel } from './messages.ts'
-import { commandPayload, matchPath, matchWorkspace, stringField, wildcardToRegExp, writePayloads } from './rules.ts'
+import { commandPayload, matchPaths, matchWorkspace, stringField, wildcardToRegExp, writePayloads } from './rules.ts'
 import type {
   CheckDefinition,
   CheckJudgeMode,
@@ -71,12 +71,12 @@ export interface JudgeConfig {
 
 /** Session-route selection scope: any populated list narrows the gate. */
 export interface ScopeConfig {
-  /** Provider patterns; empty admits every provider. */
-  providers: string[]
-  /** Model patterns; empty admits every model. */
-  models: string[]
-  /** Working-directory globs; empty admits every directory. */
-  workspaces: string[]
+  /** Provider patterns; empty admits every provider, live-editable. */
+  providers: Volatile<string[]>
+  /** Model patterns; empty admits every model, live-editable. */
+  models: Volatile<string[]>
+  /** Working-directory globs; empty admits every directory, live-editable. */
+  workspaces: Volatile<string[]>
 }
 
 /** Plugin config. */
@@ -89,8 +89,8 @@ export interface Config {
   defaultRegister: Volatile<RegisterKind>
   /** Reply corrections allowed per turn before the gate stops correcting. */
   replyCorrectionsPerTurn: number
-  /** Enabled check ids, in evaluation order. */
-  enable: string[]
+  /** Enabled check ids, in evaluation order, live-editable. */
+  enable: Volatile<string[]>
   /** Configuration-defined or overriding check definitions. */
   checks: Record<string, CheckDefinition>
   /** Configuration-defined or overriding language profiles. */
@@ -169,7 +169,7 @@ export class OutputLanguageGate extends TypertRemoteService {
     defaultLanguage: z.string().default('zh-hk').volatile(),
     defaultRegister: z.union(['colloquial', 'formal', 'any'] as const).default('colloquial').volatile(),
     replyCorrectionsPerTurn: z.number().step(1).min(1).default(1),
-    enable: z.array(z.string()).default([]),
+    enable: z.array(z.string()).default([]).volatile(),
     checks: z.dict(z.object({
       surface: z.union(['reply', 'write', 'command'] as const).required(),
       language: z.string().required(),
@@ -194,9 +194,9 @@ export class OutputLanguageGate extends TypertRemoteService {
       }),
     })).default({}),
     scope: z.object({
-      providers: z.array(z.string()).default([]),
-      models: z.array(z.string()).default([]),
-      workspaces: z.array(z.string()).default([]),
+      providers: z.array(z.string()).default([]).volatile(),
+      models: z.array(z.string()).default([]).volatile(),
+      workspaces: z.array(z.string()).default([]).volatile(),
     }).default({ providers: [], models: [], workspaces: [] }),
     classifier: z.object({
       minProseChars: z.number().step(1).min(1).default(DEFAULT_CLASSIFIER.minProseChars),
@@ -221,11 +221,13 @@ export class OutputLanguageGate extends TypertRemoteService {
 
   private readonly gateConfig: Config
   private readonly languages: Record<string, LanguageProfile>
-  private readonly checks: CompiledCheck[]
+  private checksCache: CompiledCheck[] | undefined
+  private checksKey: string | undefined
   private readonly classifier: ClassifierConfig
   private readonly ignorePatterns: string[]
   private readonly judge: JudgeSettings | undefined
-  private readonly scope: { providers: RegExp[]; models: RegExp[]; workspaces: string[] }
+  private scopeCache: { providers: RegExp[]; models: RegExp[]; workspaces: readonly string[] } | undefined
+  private scopeKey: string | undefined
   private readonly lastReply = new WeakMap<Session, { turn: number; text: string }>()
   private readonly budget = new WeakMap<Session, { turn: number; used: number }>()
   private projectionHandle: ProjectionHandle<LangGateSelection> | undefined
@@ -256,17 +258,43 @@ export class OutputLanguageGate extends TypertRemoteService {
     if (!Number.isInteger(config.replyCorrectionsPerTurn) || config.replyCorrectionsPerTurn < 1) {
       throw new Error('output-language-gate: replyCorrectionsPerTurn must be an integer >= 1')
     }
-    this.scope = {
-      providers: config.scope.providers.map(wildcardToRegExp),
-      models: config.scope.models.map(wildcardToRegExp),
-      workspaces: config.scope.workspaces,
-    }
-    this.checks = compileChecks({
-      enable: config.enable,
+    const enable = config.enable.get()
+    this.checksKey = JSON.stringify(enable)
+    this.checksCache = compileChecks({
+      enable,
       checks: config.checks,
       languages: this.languages,
       judgeAvailable: this.judge !== undefined,
     })
+  }
+
+  /** The enabled checks: the load-time strict compile, or a lenient recompile after a live enable edit. */
+  private get checks(): CompiledCheck[] {
+    const enable = this.gateConfig.enable.get()
+    const key = JSON.stringify(enable)
+    if (this.checksCache !== undefined && this.checksKey === key) return this.checksCache
+    const compiled = compileChecksLive({
+      enable,
+      checks: this.gateConfig.checks,
+      languages: this.languages,
+      judgeAvailable: this.judge !== undefined,
+    })
+    for (const problem of compiled.problems) this.ctx.logger.warn(problem)
+    this.checksKey = key
+    this.checksCache = compiled.checks
+    return this.checksCache
+  }
+
+  /** The scope matchers: provider and model patterns recompile only when the live scope lists change. */
+  private get scope(): { providers: RegExp[]; models: RegExp[]; workspaces: readonly string[] } {
+    const providers = this.gateConfig.scope.providers.get()
+    const models = this.gateConfig.scope.models.get()
+    const workspaces = this.gateConfig.scope.workspaces.get()
+    const key = JSON.stringify([providers, models, workspaces])
+    if (this.scopeCache !== undefined && this.scopeKey === key) return this.scopeCache
+    this.scopeCache = { providers: providers.map(wildcardToRegExp), models: models.map(wildcardToRegExp), workspaces }
+    this.scopeKey = key
+    return this.scopeCache
   }
 
   protected async [Service.init](): Promise<void> {
@@ -341,7 +369,8 @@ export class OutputLanguageGate extends TypertRemoteService {
 
   /**
    * Read the process-level catalog a client renders.
-   * @returns one option per language × register pair of the merged table, plus the deployment defaults.
+   * @returns one option per language × register pair of the merged table, every check id the
+   *   deployment can enable, and the deployment defaults.
    */
   @Remote('catalog')
   catalog(): LangGateCatalog {
@@ -359,11 +388,16 @@ export class OutputLanguageGate extends TypertRemoteService {
         options.push({ id: `${language}:${register}`, label: registeredLabel(profile, register), language, register })
       }
     }
+    const checks: string[] = Object.keys(BUILTIN_CHECKS)
+    for (const id of Object.keys(this.gateConfig.checks)) {
+      if (!checks.includes(id)) checks.push(id)
+    }
     return {
       enabled: this.gateConfig.enabled.get(),
       defaultLanguage: this.gateConfig.defaultLanguage.get(),
       defaultRegister: this.gateConfig.defaultRegister.get(),
       options,
+      checks,
     }
   }
 
@@ -552,7 +586,7 @@ export class OutputLanguageGate extends TypertRemoteService {
     if (check.surface === 'write') {
       const texts: string[] = []
       for (const payload of writePayloads(exec.name, exec.arguments, defaultTools('write'))) {
-        if (check.paths !== undefined && !check.paths.some(glob => matchPath(glob, payload.path))) continue
+        if (check.paths !== undefined && !matchPaths(check.paths, payload.path)) continue
         texts.push(payload.text)
       }
       return texts

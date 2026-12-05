@@ -16,6 +16,7 @@ const CATALOG: LangGateCatalog = {
   enabled: true,
   defaultLanguage: 'zh-hk',
   defaultRegister: 'colloquial',
+  checks: ['reply-language'],
   options: [
     { id: 'zh-hk:colloquial', label: '繁體中文（香港）口語', language: 'zh-hk', register: 'colloquial' },
     { id: 'zh-hk:formal', label: '繁體中文（香港）書面語', language: 'zh-hk', register: 'formal' },

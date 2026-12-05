@@ -3,29 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-output-language-gate/README.md
 /:
-  en: 1e6c680c9c57ed64
-  zh: d88e36c31f14a964
+  en: 1a733264ee4393f1
+  zh: b0863770e3aaf5c4
 /deepseek-ai-dsh-client-ui-output-language-gate:
   en: 01cd1350f762ddc2
   zh: d5dfceba94c1d05a
 /deepseek-ai-dsh-client-ui-output-language-gate/summary:
-  en: 8b9529d8d8dfb34a
-  zh: 08b6f8586da2e4a3
+  en: ce1a505f36fe3d46
+  zh: 0eb22693df3ac6b4
 /deepseek-ai-dsh-client-ui-output-language-gate/table-of-contents:
   en: d152484eb41ac6b4
   zh: 3eaa889f39470150
 /deepseek-ai-dsh-client-ui-output-language-gate/use-this-package:
-  en: b31aa86d8c289639
-  zh: 4d8fea93d8d8ff70
+  en: ceb8921ec543af59
+  zh: 8f5c7e759aaf9d32
 /deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-composer-chip:
   en: 25e0088c90bfe34a
   zh: ab5fc59dbf066328
 /deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-settings-row:
-  en: ea710a24e01ad754
-  zh: ef33f12839f383ce
+  en: 97d194fe984c2a8d
+  zh: 3b673a83e0f59613
+/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-check-scope-row:
+  en: 2305dfa5e6bdc2e2
+  zh: b0c797030d3c6d5e
 /deepseek-ai-dsh-client-ui-output-language-gate/understand-the-implementation:
-  en: 21e8065377755a5b
-  zh: ae6036b466ab213e
+  en: 21336baddbe08037
+  zh: 87854180839951da
 /deepseek-ai-dsh-client-ui-output-language-gate/further-exploration:
   en: 6a49b1a2eba77074
   zh: e588727948304f05

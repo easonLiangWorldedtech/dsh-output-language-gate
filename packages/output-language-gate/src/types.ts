@@ -119,7 +119,7 @@ export interface CheckDefinition {
   action?: 'correct' | 'block'
   /** Tool-name patterns this check covers; defaults depend on the surface. */
   tools?: readonly string[]
-  /** Write-surface path globs; a written file outside them is not checked. */
+  /** Write-surface path globs; a written file outside them is not checked. A `!`-prefixed glob excludes the positive globs' matches. */
   paths?: readonly string[]
   /** Command-surface regex whose first non-empty capture group is the checked text. */
   commandPattern?: string
@@ -159,6 +159,8 @@ export interface LangGateCatalog {
   defaultRegister: RegisterKind
   /** Selectable options, one per language × register pair the merged table defines. */
   options: readonly LangGateOption[]
+  /** Every check id this deployment can enable: the built-ins plus configured definitions. */
+  checks: readonly string[]
 }
 
 /**

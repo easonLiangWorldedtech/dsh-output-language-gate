@@ -38,7 +38,7 @@ function bareConfig(over: Record<string, unknown> = {}): never {
     defaultRegister: { get: () => 'colloquial' },
     replyCorrectionsPerTurn: 1,
     scope: { providers: [], models: [], workspaces: [] },
-    enable: ['chat'],
+    enable: { get: () => ['chat'] },
     checks: {},
     languages: {},
     classifier: DEFAULT_CLASSIFIER,

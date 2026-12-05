@@ -7,12 +7,14 @@ const FIRST: LangGateCatalog = {
   enabled: true,
   defaultLanguage: 'zh-hk',
   defaultRegister: 'colloquial',
+  checks: ['reply-language'],
   options: [{ id: 'zh-hk:colloquial', label: 'a', language: 'zh-hk', register: 'colloquial' }],
 }
 const SECOND: LangGateCatalog = {
   enabled: true,
   defaultLanguage: 'en',
   defaultRegister: 'any',
+  checks: ['reply-language'],
   options: [{ id: 'en:any', label: 'b', language: 'en', register: 'any' }],
 }
 

@@ -3,13 +3,16 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
-import type { LangGateCatalog } from '../src/client/contract.ts'
-import { LanguageGateSettingsController, languageGateDefaultsOf } from '../src/client/settings-store.ts'
+import { LANG_GATE_FIELDS, type LangGateCatalog } from '../src/client/contract.ts'
+import {
+  availableChecksOf, LanguageGateSettingsController, languageGateDefaultsOf, type LanguageGatePatternKind,
+} from '../src/client/settings-store.ts'
 
 const CATALOG: LangGateCatalog = {
   enabled: true,
   defaultLanguage: 'zh-hk',
   defaultRegister: 'colloquial',
+  checks: ['reply-language'],
   options: [
     { id: 'zh-hk:colloquial', label: '繁體中文（香港）口語', language: 'zh-hk', register: 'colloquial' },
     { id: 'en:any', label: 'English', language: 'en', register: 'any' },
@@ -233,5 +236,74 @@ describe('language gate settings defaults', () => {
     mutate.mockClear()
     await controller.setEnabled(true)
     expect(mutate).not.toHaveBeenCalled()
+  })
+})
+
+describe('language gate check scope', () => {
+  it('reads advertised checks and tolerates a catalog without the field', () => {
+    expect(availableChecksOf({ checks: ['reply-language', 'tool-name'] })).toEqual(['reply-language', 'tool-name'])
+    expect(availableChecksOf({})).toEqual([])
+  })
+
+  it('derives scope patterns and enabled checks from the defaults view', async () => {
+    const { controller } = bench({
+      namespaces: [view({
+        ...DEFAULTS,
+        scope: { providers: ['deepseek*'], models: ['Qwen4*'], workspaces: ['~/work/*'] },
+        enable: ['reply-language', 'tool-name'],
+      }, 4)],
+    })
+    await controller.load()
+    expect(controller.store.getSnapshot()).toMatchObject({
+      status: 'ready',
+      providers: ['deepseek*'],
+      models: ['Qwen4*'],
+      workspaces: ['~/work/*'],
+      checks: ['reply-language', 'tool-name'],
+      availableChecks: ['reply-language'],
+    })
+    controller.dispose()
+  })
+
+  it('writes the requested pattern kind to its own scope path', async () => {
+    const cases: readonly (readonly [LanguageGatePatternKind, readonly string[]])[] = [
+      ['providers', ['deepseek*', 'openai*']],
+      ['models', ['Qwen4*']],
+      ['workspaces', ['~/work/*', '/repo/*']],
+    ]
+    for (const [kind, values] of cases) {
+      const { controller, mutate } = bench()
+      await controller.load()
+      await controller.setPatterns(kind, values)
+      expect(mutate).toHaveBeenCalledExactlyOnceWith('output-language-gate', [{
+        path: LANG_GATE_FIELDS[kind], value: values, op: 'set',
+      }], 4)
+      controller.dispose()
+    }
+  })
+
+  it('toggles a check id across the full enabled list', async () => {
+    const { controller, mutate } = bench({
+      namespaces: [view({ ...DEFAULTS, enable: ['reply-language'] }, 4)],
+    })
+    await controller.load()
+    expect(controller.store.getSnapshot().checks).toEqual(['reply-language'])
+    await controller.toggleCheck('reply-language')
+    expect(mutate).toHaveBeenCalledExactlyOnceWith('output-language-gate', [{
+      path: LANG_GATE_FIELDS.enable, value: [], op: 'set',
+    }], 4)
+    controller.dispose()
+  })
+
+  it('appends a check id that is not yet enabled', async () => {
+    const { controller, mutate } = bench({
+      namespaces: [view({ ...DEFAULTS, enable: ['reply-language'] }, 4)],
+    })
+    await controller.load()
+    await controller.toggleCheck('tool-name')
+    expect(mutate).toHaveBeenCalledExactlyOnceWith('output-language-gate', [{
+      path: LANG_GATE_FIELDS.enable, value: ['reply-language', 'tool-name'], op: 'set',
+    }], 4)
+    controller.dispose()
   })
 })

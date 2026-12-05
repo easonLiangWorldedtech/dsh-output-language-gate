@@ -6,13 +6,15 @@ DeepSeek Harness 的執行時輸出語言檢查（output language gate）。它�
 
 ## 功能
 
-| 面 | 行為 |
-| --- | --- |
-| `reply` | 違規的助手回覆在同一回合更正：gate 前置一條更正 user message 並 steer 該回合，上限 `replyCorrectionsPerTurn`。 |
-| `write` | `write`/`edit`/`apply_patch` 的文字違規，效果執行前拒絕，並附上 model 讀得到的理由。 |
-| `command` | `bash`/`pwsh` 的 payload（例如 `gh pr create --body`）違規，執行前拒絕。 |
+| 面        | 行為                                                                                                           |
+| --------- | -------------------------------------------------------------------------------------------------------------- |
+| `reply`   | 違規的助手回覆在同一回合更正：gate 前置一條更正 user message 並 steer 該回合，上限 `replyCorrectionsPerTurn`。 |
+| `write`   | `write`/`edit`/`apply_patch` 的文字違規，效果執行前拒絕，並附上 model 讀得到的理由。                           |
+| `command` | `bash`/`pwsh` 的 payload（例如 `gh pr create --body`）違規，執行前拒絕。                                       |
 
 三個面共用同一個分類器：script 佔比、簡體專用字、語域標記。可配置 judge 模型仲裁邊界判決，按 `judge.onError` fail-open 或 fail-closed。
+
+設定頁有兩行，唔使手改 profile 文件就改到部署默認：**语言检查**（總開關＋預設回覆語言對）與 **检查范围**（provider／model／workspace pattern 同啟用的 check）。兩者都寫入 profile 的 Settings layer，gate 即時讀返。
 
 逐 Session 用 `/lang`（或 composer chip）查看及切換：
 
@@ -26,7 +28,7 @@ DeepSeek Harness 的執行時輸出語言檢查（output language gate）。它�
 ## 兩個套件
 
 - `packages/output-language-gate` — Host plugin：分類器、checks、`langGate` Remote、`langGate` Session projection、`/lang` 命令。
-- `packages/ui-output-language-gate` — Web client plugin：composer chip（`conversation.input.left`）與 General 設定 row（`settings.general.item`）。
+- `packages/ui-output-language-gate` — Web client plugin：composer chip（`conversation.input.left`）與兩個 General 設定 row（`settings.general.item`）。
 
 ## 安裝入 DeepSeek Harness checkout
 
@@ -44,15 +46,15 @@ DeepSeek Harness 的執行時輸出語言檢查（output language gate）。它�
     enable: [chat, gh-issue-pr]
     scope:
       providers: [basalt, ninfer]
-      models: ['Qwen4*', 'qwen*']
-      workspaces: ['C:/work/**']
+      models: ["Qwen4*", "qwen*"]
+      workspaces: ["C:/work/**"]
 ```
 
 2. **Client row** — 寫入 `packages/bundle/web-app/cordis.patch.yml`，並在 `packages/bundle/web-app/package.json` 加依賴：
 
 ```yaml
 - id: ui-output-language-gate
-  name: '@deepseek-ai/dsh-client-ui-output-language-gate'
+  name: "@deepseek-ai/dsh-client-ui-output-language-gate"
 ```
 
 3. **Remote mount** — 必須在 `packages/api/remotes/src/client/index.ts` mount 生成的 Remote namespace，否則 client fiber 永遠 pending，兩個 UI 都唔會出：
@@ -67,17 +69,17 @@ webRemote, langGateRemote,
 
 ## 設定
 
-| 欄位 | 意義 |
-| --- | --- |
-| `enabled` | 部署級 volatile 開關；Session 選擇可覆蓋。 |
-| `defaultLanguage`、`defaultRegister` | 繼承預設值（volatile）。 |
-| `replyCorrectionsPerTurn` | 同回合更正預算（預設 1）。 |
-| `enable` | 要跑的 check id，按次序：`chat`、`docs-en`、`docs-zh`、`gh-issue-pr`。 |
-| `checks` | 內聯 check 定義：`surface`、`language`、`register`、`action`、`tools`、`paths`、`commandPattern`、`judge`。 |
-| `languages` | 額外語言 profile，merged 在內建 `zh-hk`、`zh-hk+en`、`en`、`ja-en` 之上。 |
-| `classifier` | 啟發式分類器的佔比與標記門檻。 |
-| `scope` | provider／model／workspace pattern，收窄 gate 適用範圍。 |
-| `judge` | 可選仲裁模型路由與 `onError` 政策。 |
+| 欄位                                 | 意義                                                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `enabled`                            | 部署級 volatile 開關；Session 選擇可覆蓋。                                                                  |
+| `defaultLanguage`、`defaultRegister` | 繼承預設值（volatile）。                                                                                    |
+| `replyCorrectionsPerTurn`            | 同回合更正預算（預設 1）。                                                                                  |
+| `enable`                             | 要跑的 check id，按次序：`chat`、`docs-en`、`docs-zh`、`gh-issue-pr`。Volatile。                            |
+| `checks`                             | 內聯 check 定義：`surface`、`language`、`register`、`action`、`tools`、`paths`、`commandPattern`、`judge`。 |
+| `languages`                          | 額外語言 profile，merged 在內建 `zh-hk`、`zh-hk+en`、`en`、`ja-en` 之上。                                   |
+| `classifier`                         | 啟發式分類器的佔比與標記門檻。                                                                              |
+| `scope`                              | provider／model／workspace pattern，收窄 gate 適用範圍。Volatile。                                          |
+| `judge`                              | 可選仲裁模型路由與 `onError` 政策。                                                                         |
 
 所有列出的語言 × 語域組合都會出現在 chip 與設定 row；分類器尊重 Session 的語域覆蓋，否則用 check 自己的語域。
 

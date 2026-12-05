@@ -6,13 +6,15 @@ It exists because a capable local model can silently answer in the wrong languag
 
 ## What it does
 
-| Surface | Behaviour |
-| --- | --- |
-| `reply` | A violating assistant reply is corrected in the same turn: the gate prepends a corrective user message and steers the turn, capped by `replyCorrectionsPerTurn`. |
-| `write` | A `write`/`edit`/`apply_patch` call whose text breaks the check is refused before the effect, with a reason the model reads. |
-| `command` | A `bash`/`pwsh` call whose payload (for example a `gh pr create --body`) breaks the check is refused before execution. |
+| Surface   | Behaviour                                                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reply`   | A violating assistant reply is corrected in the same turn: the gate prepends a corrective user message and steers the turn, capped by `replyCorrectionsPerTurn`. |
+| `write`   | A `write`/`edit`/`apply_patch` call whose text breaks the check is refused before the effect, with a reason the model reads.                                     |
+| `command` | A `bash`/`pwsh` call whose payload (for example a `gh pr create --body`) breaks the check is refused before execution.                                           |
 
 Three surfaces share one classifier: script shares, Traditional-only characters, and register markers. A configured judge model can arbitrate borderline verdicts, failing open or closed per `judge.onError`.
+
+Two Settings rows compose the deployment defaults without editing the profile document by hand: **Language check** (the switch and the default reply language pair) and **Scope** (provider, model, and workspace patterns plus the enabled checks). Both write to the Settings layer of the profile, and the gate re-reads them live.
 
 Per Session, `/lang` (or the composer chip) shows the effective selection and switches it:
 
@@ -26,7 +28,7 @@ Per Session, `/lang` (or the composer chip) shows the effective selection and sw
 ## Packages
 
 - `packages/output-language-gate` — the Host plugin: classifier, checks, the `langGate` Remote, the `langGate` Session projection, and the `/lang` command.
-- `packages/ui-output-language-gate` — the Web client plugin: the composer chip (`conversation.input.left`) and the General-settings defaults row (`settings.general.item`).
+- `packages/ui-output-language-gate` — the Web client plugin: the composer chip (`conversation.input.left`) and the two General-settings rows (`settings.general.item`).
 
 ## Install into a DeepSeek Harness checkout
 
@@ -44,15 +46,15 @@ Copy the two package directories into `packages/guard/output-language-gate` and 
     enable: [chat, gh-issue-pr]
     scope:
       providers: [basalt, ninfer]
-      models: ['Qwen4*', 'qwen*']
-      workspaces: ['C:/work/**']
+      models: ["Qwen4*", "qwen*"]
+      workspaces: ["C:/work/**"]
 ```
 
 2. **Client row** — in `packages/bundle/web-app/cordis.patch.yml`, plus the package in `packages/bundle/web-app/package.json`:
 
 ```yaml
 - id: ui-output-language-gate
-  name: '@deepseek-ai/dsh-client-ui-output-language-gate'
+  name: "@deepseek-ai/dsh-client-ui-output-language-gate"
 ```
 
 3. **Remote mount** — `packages/api/remotes/src/client/index.ts` must mount the generated Remote namespace, otherwise the client fiber waits forever and neither surface renders:
@@ -67,17 +69,17 @@ webRemote, langGateRemote,
 
 ## Configuration
 
-| Field | Meaning |
-| --- | --- |
-| `enabled` | Volatile deployment switch; a Session selection overrides it. |
-| `defaultLanguage`, `defaultRegister` | Volatile defaults for Sessions that inherit. |
-| `replyCorrectionsPerTurn` | In-turn correction budget (default 1). |
-| `enable` | Built-in or configured check ids to run, in order: `chat`, `docs-en`, `docs-zh`, `gh-issue-pr`. |
-| `checks` | Inline check definitions: `surface`, `language`, `register`, `action`, `tools`, `paths`, `commandPattern`, `judge`. |
-| `languages` | Extra language profiles, merged over the built-ins `zh-hk`, `zh-hk+en`, `en`, `ja-en`. |
-| `classifier` | Share and marker thresholds for the heuristic classifier. |
-| `scope` | Provider, model, and workspace patterns that narrow where the gate applies. |
-| `judge` | Optional arbitrating model route and its `onError` policy. |
+| Field                                | Meaning                                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                            | Volatile deployment switch; a Session selection overrides it.                                                       |
+| `defaultLanguage`, `defaultRegister` | Volatile defaults for Sessions that inherit.                                                                        |
+| `replyCorrectionsPerTurn`            | In-turn correction budget (default 1).                                                                              |
+| `enable`                             | Built-in or configured check ids to run, in order: `chat`, `docs-en`, `docs-zh`, `gh-issue-pr`. Volatile.           |
+| `checks`                             | Inline check definitions: `surface`, `language`, `register`, `action`, `tools`, `paths`, `commandPattern`, `judge`. |
+| `languages`                          | Extra language profiles, merged over the built-ins `zh-hk`, `zh-hk+en`, `en`, `ja-en`.                              |
+| `classifier`                         | Share and marker thresholds for the heuristic classifier.                                                           |
+| `scope`                              | Provider, model, and workspace patterns that narrow where the gate applies. Volatile.                               |
+| `judge`                              | Optional arbitrating model route and its `onError` policy.                                                          |
 
 Every advertised language × register pair appears in the chip and the settings row; the classifier honours a Session register override and falls back to the check's own register.
 

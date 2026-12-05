@@ -33,13 +33,18 @@ const runtime = {
 }
 
 function setup(state: Partial<LanguageGateSettingsState> = {}) {
-  const defaults = {
+  const defaults: LanguageGateSettingsState = {
     status: 'ready' as const,
     error: null,
     writable: true,
     enabled: true,
     selectionId: 'zh-hk:colloquial',
     options: OPTIONS,
+    providers: [],
+    models: [],
+    workspaces: [],
+    checks: [],
+    availableChecks: [],
     revision: 0,
   }
   const store = createSnapshotStore({ ...defaults, ...state })

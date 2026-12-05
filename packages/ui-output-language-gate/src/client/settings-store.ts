@@ -1,8 +1,9 @@
 /**
- * Language-check defaults controller for the General-settings row. The
- * descriptor comes from the shared describe mirror and the selectable pairs
- * from the gate's language catalog; writes go through the Host Settings API
- * and fold their answer back into the mirror.
+ * Controller for the General-settings language-check rows: the defaults row's
+ * switch and default pair, and the check-scope row's pattern lists and enabled
+ * checks. The descriptor comes from the shared describe mirror and the
+ * selectable pairs and advertised checks from the gate's catalog; writes go
+ * through the Host Settings API and fold their answer back into the mirror.
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -16,7 +17,7 @@ import {
 } from './contract.ts'
 import { customChoiceId, INHERIT_CHOICE } from './presentation.ts'
 
-/** Language-check defaults snapshot. */
+/** Shared snapshot behind the defaults and check-scope rows. */
 export interface LanguageGateSettingsState {
   status: 'idle' | 'loading' | 'ready' | 'saving' | 'unavailable' | 'error'
   error: string | null
@@ -27,6 +28,16 @@ export interface LanguageGateSettingsState {
   selectionId: string
   /** Every advertised language-and-register pair. */
   options: readonly LangGateOption[]
+  /** Provider route patterns narrowing which Sessions the gate checks. */
+  providers: readonly string[]
+  /** Model route patterns narrowing which Sessions the gate checks. */
+  models: readonly string[]
+  /** Workspace directory patterns narrowing which Sessions the gate checks. */
+  workspaces: readonly string[]
+  /** Enabled check ids from the deployment's `enable` list. */
+  checks: readonly string[]
+  /** Every check id the current Host catalog advertises. */
+  availableChecks: readonly string[]
   revision: number
 }
 
@@ -35,6 +46,27 @@ interface LanguageGateDefaults {
   enabled?: boolean
   defaultLanguage?: string | null
   defaultRegister?: SelectionRegister | null
+  /** Enabled check ids; absent before the deployment enables any. */
+  enable?: readonly string[]
+  /** Session-route and workspace scope; an absent field narrows nothing. */
+  scope?: {
+    providers?: readonly string[]
+    models?: readonly string[]
+    workspaces?: readonly string[]
+  }
+}
+
+/** The three scope pattern lists the row writes. */
+export type LanguageGatePatternKind = 'providers' | 'models' | 'workspaces'
+
+/**
+ * Resolve the check ids a catalog advertises. A Host generation that predates
+ * the checks field exposes none, so the read tolerates its absence.
+ * @param catalog - the process catalog; only its checks field is read.
+ * @returns the advertised check ids, empty when the Host exposes none.
+ */
+export function availableChecksOf(catalog: { checks?: readonly string[] } & Partial<LangGateCatalog>): readonly string[] {
+  return catalog.checks ?? []
 }
 
 /**
@@ -68,6 +100,11 @@ export class LanguageGateSettingsController {
     enabled: true,
     selectionId: INHERIT_CHOICE,
     options: [],
+    providers: [],
+    models: [],
+    workspaces: [],
+    checks: [],
+    availableChecks: [],
     revision: 0,
   })
 
@@ -125,6 +162,29 @@ export class LanguageGateSettingsController {
       { op: 'set', path: LANG_GATE_FIELDS.defaultLanguage, value: option.language },
       { op: 'set', path: LANG_GATE_FIELDS.defaultRegister, value: option.register },
     ])
+  }
+
+  /**
+   * Persist one scope pattern list.
+   * @param kind - which pattern list the write replaces.
+   * @param values - the parsed, deduplicated patterns.
+   * @returns nothing; {@link store} carries success or failure.
+   */
+  async setPatterns(kind: LanguageGatePatternKind, values: readonly string[]): Promise<void> {
+    await this.write([{ op: 'set', path: LANG_GATE_FIELDS[kind], value: [...values] }])
+  }
+
+  /**
+   * Toggle one check id in the deployment's enabled list.
+   * @param id - the check id to add or remove.
+   * @returns nothing; {@link store} carries success or failure.
+   */
+  async toggleCheck(id: string): Promise<void> {
+    const current = this.store.getSnapshot().checks
+    const next = current.includes(id)
+      ? current.filter(entry => entry !== id)
+      : [...current, id]
+    await this.write([{ op: 'set', path: LANG_GATE_FIELDS.enable, value: next }])
   }
 
   /** Stop following both sources; later publishes leave the snapshot alone. */
@@ -187,6 +247,11 @@ export class LanguageGateSettingsController {
         state.enabled = true
         state.selectionId = INHERIT_CHOICE
         state.options = []
+        state.providers = []
+        state.models = []
+        state.workspaces = []
+        state.checks = []
+        state.availableChecks = []
       })
       return
     }
@@ -194,6 +259,8 @@ export class LanguageGateSettingsController {
       const catalog = this.catalog.store.getSnapshot().value
       if (catalog === null) return
       const resolved = languageGateDefaultsOf(view, catalog)
+      const value = view.value as LanguageGateDefaults
+      const scope = value.scope ?? {}
       const { writable } = mirrored.view
       this.store.update((state) => {
         state.status = 'ready'
@@ -202,6 +269,11 @@ export class LanguageGateSettingsController {
         state.enabled = resolved.enabled
         state.selectionId = resolved.selectionId
         state.options = resolved.options
+        state.providers = scope.providers ?? []
+        state.models = scope.models ?? []
+        state.workspaces = scope.workspaces ?? []
+        state.checks = value.enable ?? []
+        state.availableChecks = availableChecksOf(catalog)
         state.revision = view.revision
       })
     } catch (error) {

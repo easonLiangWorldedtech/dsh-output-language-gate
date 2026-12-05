@@ -1,5 +1,5 @@
 ---
-description: "Language-check surfaces for the Web GUI: the composer chip that switches the current session's checked output language and register, and the General-settings row for deployment defaults; for users and maintainers of output language policy."
+description: "Language-check surfaces for the Web GUI: the composer chip that switches the current session's checked output language and register, and the General-settings rows for deployment defaults and the check scope; for users and maintainers of output language policy."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Switch the language the output-language gate checks in the current Web session, or set the deployment defaults for sessions that inherit them. The composer chip shows the effective language and register beside the other composer controls and writes the selection through the Host `langGate` Remote. General settings holds the deployment-wide switch and the default language pair. A composition without the gate shows neither surface.
+Switch the language the output-language gate checks in the current Web session, or set the deployment defaults for sessions that inherit them. The composer chip shows the effective language and register beside the other composer controls and writes the selection through the Host `langGate` Remote. General settings holds the deployment-wide switch and the default language pair, plus a check-scope row that narrows which Sessions the gate checks and lists the reply checks the deployment enables. A composition without the gate shows neither surface.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Switch the language the output-language gate checks in the current Web session, 
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this plugin in a Web profile whose Host composes the output-language gate. The composer receives a `conversation.input.left` chip; General settings receives a row. Both current-session and settings surfaces require the Host catalog Remote plus the Session `langGate` projection; a gate-less composition exposes neither.
+Mount this plugin in a Web profile whose Host composes the output-language gate. The composer receives a `conversation.input.left` chip; General settings receives the defaults row and the check-scope row. Both current-session and settings surfaces require the Host catalog Remote plus the Session `langGate` projection; a gate-less composition exposes neither.
 
 ### The composer chip
 
@@ -35,6 +35,10 @@ The chip reads the Session's durable selection and lists `Deployment default`, `
 
 The row shows the deployment-wide switch and the default language pair from the gate's Settings namespace. Both write one Settings mutation carrying the descriptor revision; the switch writes `enabled`, and a pair writes `defaultLanguage` and `defaultRegister` together. The value applies to Sessions that inherit defaults; changing it never rewrites a Session's own selection.
 
+### The check-scope row
+
+The check-scope row narrows which Sessions the gate checks. Its three pattern fields hold comma- or space-separated provider, model, and workspace lists, committing the parsed patterns on Enter or blur; an empty list narrows nothing. The check list below toggles the reply checks the deployment enables, writing the full enabled list. Like the defaults row, every edit writes one Settings mutation carrying the descriptor revision, and a failed write reports beside the row.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -43,9 +47,9 @@ The row shows the deployment-wide switch and the default language pair from the 
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The plugin requires the `remote.langGate`, settings, locale, connection, and slot services, so a Host without the gate leaves it parked rather than rendering dead controls. One process-scoped catalog directory subscribes to connection-generation changes before its first Remote read and publishes only the latest complete success for the active generation; a winning failure or a generation reset clears the snapshot, which hides the chip and disables the row until a later read succeeds. Disposed and stale-generation settlements are dropped.
+The plugin requires the `remote.langGate`, settings, locale, connection, and slot services, so a Host without the gate leaves it parked rather than rendering dead controls. One process-scoped catalog directory subscribes to connection-generation changes before its first Remote read and publishes only the latest complete success for the active generation; a winning failure or a generation reset clears the snapshot, which hides the chip and disables the rows until a later read succeeds. Disposed and stale-generation settlements are dropped.
 
-The composer chip (`conversation.input.left`, list kind, session scope) reads the Session projection through the standard `useProjection` seat, so a pushed frame is the confirmation of a pick. The General row follows the shared `configForms` mirror and folds accepted Settings writes back into it through `acceptView`. Both surfaces register through `ctx.slots.inject` and leave with the plugin fiber; dictionary registrations and the controller ride `ctx.effect`.
+The composer chip (`conversation.input.left`, list kind, session scope) reads the Session projection through the standard `useProjection` seat, so a pushed frame is the confirmation of a pick. The General rows follow the shared `configForms` mirror and fold accepted Settings writes back into it through `acceptView`. Every surface registers through `ctx.slots.inject` and leaves with the plugin fiber; dictionary registrations and the shared controller ride `ctx.effect`.
 
 </details>
 

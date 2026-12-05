@@ -1,7 +1,8 @@
 /**
  * The check catalog: built-in definitions a deployment may enable by id, the
- * compiler that resolves configuration into the ordered runnable checks, and
- * the load-time validation that makes a misconfiguration fail loudly.
+ * compiler that resolves configuration into the ordered runnable checks, the
+ * load-time validation that makes a misconfiguration fail loudly, and the
+ * lenient recompilation that keeps a live enable edit runnable.
  *
  * @module @deepseek-ai/dsh-output-language-gate/checks
  */
@@ -12,7 +13,7 @@ import type { CheckDefinition, CheckJudgeMode, LanguageProfile, RegisterKind, Su
 /** Built-in check definitions resolvable by id from any configuration. */
 export const BUILTIN_CHECKS: Readonly<Record<string, CheckDefinition>> = {
   chat: { surface: 'reply', language: 'zh-hk', register: 'colloquial' },
-  'docs-en': { surface: 'write', language: 'en', paths: ['docs/**', '*.md'] },
+  'docs-en': { surface: 'write', language: 'en', paths: ['docs/**', '*.md', '!*.zh.md', '!docs/**/*.zh.md'] },
   'docs-zh': { surface: 'write', language: 'zh-hk', register: 'formal', paths: ['**/*.zh.md'] },
   'gh-issue-pr': {
     surface: 'command',
@@ -98,6 +99,45 @@ export function compileChecks(input: CompileInput): CompiledCheck[] {
     compiled.push(compileCheck(id, definition, input))
   }
   return compiled
+}
+
+/**
+ * Resolve the enabled check list after a live configuration edit: every invalid
+ * item is reported instead of thrown, so the successfully compiled subset keeps
+ * the gate runnable. The rule that a configured check must be enabled does not
+ * apply here, because a live edit may empty the enable list temporarily.
+ * @param input - enable list, configured definitions, languages, judge availability.
+ * @returns the ordered runnable checks plus one message per skipped or invalid item.
+ */
+export function compileChecksLive(input: CompileInput): { checks: CompiledCheck[]; problems: string[] } {
+  const catalog: Record<string, CheckDefinition> = { ...BUILTIN_CHECKS, ...input.checks }
+  const problems: string[] = []
+  for (const id of Object.keys(input.checks)) {
+    if (!CHECK_ID.test(id)) {
+      problems.push(`output-language-gate: invalid check id "${id}" — use lowercase letters, digits, and . _ -`)
+    }
+  }
+  const seen = new Set<string>()
+  const compiled: CompiledCheck[] = []
+  for (const id of input.enable) {
+    if (seen.has(id)) {
+      problems.push(`output-language-gate: check id "${id}" is enabled more than once`)
+      continue
+    }
+    seen.add(id)
+    const definition = catalog[id]
+    if (definition === undefined) {
+      problems.push(`output-language-gate: unknown check id "${id}" (built-in: ${Object.keys(BUILTIN_CHECKS).join(', ')})`)
+      continue
+    }
+    try {
+      compiled.push(compileCheck(id, definition, input))
+    } catch (error: unknown) {
+      /* v8 ignore next -- compileCheck throws only Error instances; String(error) names a non-Error should that ever change */
+      problems.push(error instanceof Error ? error.message : String(error))
+    }
+  }
+  return { checks: compiled, problems }
 }
 
 /** Validate one definition and compile its matchers. */

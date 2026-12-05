@@ -99,7 +99,7 @@ describe('langGate projection', () => {
 })
 
 describe('Remote selection surface', () => {
-  it('lists one option per language × register pair plus the deployment defaults', async () => {
+  it('lists one option per language × register pair, every enableable check id, and the deployment defaults', async () => {
     const { ctx, session } = await harness()
     expect(ctx.langGate.catalog()).toEqual({
       enabled: true, defaultLanguage: 'zh-hk', defaultRegister: 'colloquial',
@@ -111,6 +111,7 @@ describe('Remote selection surface', () => {
         { id: 'en', label: 'English', language: 'en', register: 'any' },
         { id: 'ja-en', label: '日本語＋English', language: 'ja-en', register: 'any' },
       ],
+      checks: ['chat', 'docs-en', 'docs-zh', 'gh-issue-pr'],
     })
     for (const option of ctx.langGate.catalog().options) {
       ctx.langGate.setSelection({ sessionId: session.id, language: option.language, register: option.register })
@@ -331,6 +332,33 @@ describe('selection writes and stale profiles', () => {
     const found = correctionsOf(agent)
     expect(found).toHaveLength(1)
     expect(found[0]).toContain('繁體中文（香港）口語')
+  })
+})
+
+describe('built-in docs-en path negation', () => {
+  it('keeps Chinese README files outside the English rule while README.md stays checked', async () => {
+    const { ctx } = await harness({ enable: ['docs-en'] })
+    const executed: string[] = []
+    ctx.tools.register(defineContentToolFixture({
+      name: 'write', description: 'write', parameters: { file_path: { type: 'string' }, content: { type: 'string' } },
+      async execute() { executed.push('write'); return [{ type: 'text', text: 'written' }] },
+    }))
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse(ENGLISH_REPLY_LONG)]))
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('docs-negation'), { provider: 'mock', model: 'mock' })
+    const write = async (filePath: string, id: string): Promise<string> => {
+      const result = await ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: brandString<ToolCallId>(id), name: 'write', arguments: JSON.stringify({ file_path: filePath, content: CHINESE_REPLY }) }],
+        signal: new AbortController().signal,
+        agent,
+      })
+      return JSON.stringify(result.results)
+    }
+    expect(await write('README.zh.md', 'dn1')).toContain('written')
+    const rejected = await write('README.md', 'dn2')
+    expect(rejected).toContain('language gate rejected')
+    expect(rejected).toContain('LANG_GATE_REJECTED')
+    expect(await write('docs/x.zh.md', 'dn3')).toContain('written')
+    expect(executed).toHaveLength(2)
   })
 })
 

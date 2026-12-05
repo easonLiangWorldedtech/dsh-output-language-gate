@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CompileInput } from '../src/checks.ts'
-import { BUILTIN_CHECKS, compileChecks } from '../src/checks.ts'
+import { BUILTIN_CHECKS, compileChecks, compileChecksLive } from '../src/checks.ts'
 import { mergeLanguages } from '../src/languages.ts'
 
 const languages = mergeLanguages(undefined)
@@ -55,5 +55,54 @@ describe('check compilation', () => {
       judgeAvailable: true,
     })
     expect(compiled[0]?.judge).toBe('gray')
+  })
+})
+
+describe('live check compilation', () => {
+  it('reports unknown and duplicated ids as problems and keeps the rest runnable', () => {
+    const { checks, problems } = compileChecksLive({
+      enable: ['chat', 'nope', 'chat', 'docs-en'],
+      checks: {},
+      languages,
+      judgeAvailable: false,
+    })
+    expect(checks.map(check => check.id)).toEqual(['chat', 'docs-en'])
+    expect(problems).toEqual([
+      'output-language-gate: unknown check id "nope" (built-in: chat, docs-en, docs-zh, gh-issue-pr)',
+      'output-language-gate: check id "chat" is enabled more than once',
+    ])
+  })
+
+  it('tolerates a configured check the enable list no longer names', () => {
+    const { checks, problems } = compileChecksLive({
+      enable: ['chat'],
+      checks: { custom: BUILTIN_CHECKS['docs-en']! },
+      languages,
+      judgeAvailable: false,
+    })
+    expect(checks.map(check => check.id)).toEqual(['chat'])
+    expect(problems).toEqual([])
+  })
+
+  it('reports a definition failure without dropping the other checks', () => {
+    const { checks, problems } = compileChecksLive({
+      enable: ['chat', 'bad'],
+      checks: { bad: { surface: 'reply', language: 'nope' } },
+      languages,
+      judgeAvailable: false,
+    })
+    expect(checks.map(check => check.id)).toEqual(['chat'])
+    expect(problems).toEqual(['output-language-gate: check "bad" names unknown language "nope" (en, ja-en, zh-hk, zh-hk+en)'])
+  })
+
+  it('reports a malformed configured id without the orphan rule', () => {
+    const { checks, problems } = compileChecksLive({
+      enable: [],
+      checks: { 'Bad Id': BUILTIN_CHECKS.chat! },
+      languages,
+      judgeAvailable: false,
+    })
+    expect(checks).toEqual([])
+    expect(problems).toEqual(['output-language-gate: invalid check id "Bad Id" — use lowercase letters, digits, and . _ -'])
   })
 })

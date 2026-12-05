@@ -20,9 +20,10 @@ kind: "package-reference"
 - [已知限制与延期工作](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
 
------
+---
 
 <a id="use-this-package"></a>
+
 ## 使用本包
 
 ### 何时选择
@@ -34,7 +35,7 @@ kind: "package-reference"
 在组合中 mount 插件并给 config block：
 
 ```yaml
-- name: '@deepseek-ai/dsh-output-language-gate'
+- name: "@deepseek-ai/dsh-output-language-gate"
   config:
     enabled: true
     defaultLanguage: zh-hk
@@ -42,41 +43,46 @@ kind: "package-reference"
     replyCorrectionsPerTurn: 2
     enable: [chat]
     checks:
-      docs: { surface: write, language: zh-hk, paths: ['docs/**/*.md'] }
+      docs: { surface: write, language: zh-hk, paths: ["docs/**/*.md"] }
     scope: { providers: [], models: [], workspaces: [] }
     judge: { provider: mock, model: mock, onError: allow }
 ```
 
-生成的 [configuration catalog](../../../docs/config-catalog.zh.md#deepseek-aidsh-output-language-gate) 列出所有接受的字段。按 Session，`/lang` 选择或清除要求：`/lang` 显示有效选择，`/lang off` 对该 Session 关门，`/lang inherit` 回到部署默认，`/lang zh-hk formal` 钉住语言和语域。Remote `setSelection` 写同一个 projection 给 client UI。
+check 定義嘅 `paths` glob 揀邊啲寫入檔案會畀佢檢查：正向 glob 決定候選，以 `!` 開頭嘅 glob 就將佢哋排除。內建 `docs-en` check 帶咗 `!*.zh.md`，所以中文 README 檔唔入英文規則。
+
+生成的 [configuration catalog](../../../docs/config-catalog.zh.md#deepseek-aidsh-output-language-gate) 列出所有接受的字段。`enable` 与三个 `scope` 清单（`providers`、`models`、`workspaces`）和 `enabled`、`defaultLanguage`、`defaultRegister` 一样是 volatile：在 Settings 页即时编辑，下一次决策读取已提交的值。live 修改 `enable` 会宽松重编译 check 清单——未知或重复的 id 记一条 warning 并跳过，不会让加载失败；`catalog` Remote 的 `checks` 列出所有可启用的 check id。按 Session，`/lang` 选择或清除要求：`/lang` 显示有效选择，`/lang off` 对该 Session 关门，`/lang inherit` 回到部署默认，`/lang zh-hk formal` 钉住语言和语域。Remote `setSelection` 写同一个 projection 给 client UI。
 
 ### 你会得到什么
 
 失败的 reply check 在同一回合前置一条更正 UserMessage，上限 `replyCorrectionsPerTurn`。失败的 write 或 command check 在效果执行前拒绝调用，refusal reason 见[模型体验](#model-experience)。`/lang` 回答有效选择和可用语言 id。Judge 裁决和选择写入记为 `lang-gate/judge` 与 `lang-gate/selection` session events。
 
------
+---
 
 <a id="understand-the-implementation"></a>
+
 ## 理解实现
 
 <details>
 <summary>实现内部——点击展开</summary>
 
-Service（[src/index.ts](src/index.ts)）经文件化扩展点 watch 三个面：`agent/pre-step` 在下一次模型调用之前前置更正，`agent/turn-stopping` 在回合结束而没有更正时 steer，`tools/pre-execute` 拒绝调用。优先次序是 Session 选择（projection `langGate`，state version 1）> 已启用 check 的语言和语域 > volatile 部署默认（`defaultLanguage`、`defaultRegister`）。Check 在 load 时编译：未知 id、孤儿配置、重复 pattern、未定义 surface 全部大声失败。分类（[src/classify.ts](src/classify.ts)）测量 script 占比、简体-only 字符、语域标记，对照可配置边界（`classifier`）；可选 judge（[src/judge.ts](src/judge.ts)）仲裁 `gray` borderline 裁决或每次 `always` 违反，并按 `onError` 政策 fail-open 或 fail-closed。Scope（`providers`、`models`、`workspaces`）让门避开不该管的路由。所有贡献经 `ctx.effect`/`ctx.on` 登记，HMR dispose 移除全部 listener。
+Service（[src/index.ts](src/index.ts)）经文件化扩展点 watch 三个面：`agent/pre-step` 在下一次模型调用之前前置更正，`agent/turn-stopping` 在回合结束而没有更正时 steer，`tools/pre-execute` 拒绝调用。优先次序是 Session 选择（projection `langGate`，state version 1）> 已启用 check 的语言和语域 > volatile 部署默认（`defaultLanguage`、`defaultRegister`）。Check 在 load 时编译：未知 id、孤儿配置、重复 pattern、未定义 surface 全部大声失败。live 修改 `enable` 后清单宽松重编译——未知与重复 id 记 warning 跳过——`scope` 每次决策时读取，所以两者跟随 Settings 写入而无需 remount。分类（[src/classify.ts](src/classify.ts)）测量 script 占比、简体-only 字符、语域标记，对照可配置边界（`classifier`）；可选 judge（[src/judge.ts](src/judge.ts)）仲裁 `gray` borderline 裁决或每次 `always` 违反，并按 `onError` 政策 fail-open 或 fail-closed。Scope（`providers`、`models`、`workspaces`）让门避开不该管的路由。所有贡献经 `ctx.effect`/`ctx.on` 登记，HMR dispose 移除全部 listener。
 
 </details>
 
------
+---
 
 <a id="further-exploration"></a>
+
 ## 进一步探索
 
 - [语言门 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-06-output-language-gate.zh.md) — 为什么 reply 面选择更正而 write/command 面选择拒绝。
 - [guard family map](../README.zh.md) — 兄弟 loop/tool guards 与家族如何组合。
 - [生成的 configuration catalog](../../../docs/config-catalog.zh.md#deepseek-aidsh-output-language-gate) — 插件 config 的所有接受字段。
 
------
+---
 
 <a id="model-experience"></a>
+
 ## 模型体验
 
 ### 请求上下文与条件
@@ -122,6 +128,7 @@ Conditional。更正只在 reply check 失败而预算仍在时进入下一次�
 - **短回复通过**——prose 少于 `classifier.minProseChars` 太短无法判断，fail-open。
 
 <a id="dev-note"></a>
+
 ### 开发备注
 
 <details>

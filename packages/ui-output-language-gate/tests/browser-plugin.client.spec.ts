@@ -15,6 +15,7 @@ import { RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { apply as settingsApply, inject as settingsInject } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { LanguageChip } from '../src/client/LanguageChip.tsx'
 import { LanguageRow } from '../src/client/LanguageRow.tsx'
+import { LanguageScopeRow } from '../src/client/LanguageScopeRow.tsx'
 import { apply, inject } from '../src/client/index.ts'
 import { LANGUAGE_GATE_NS } from '../src/client/locales.ts'
 import type { LangGateCatalog, LangGateSelectionWrite } from '../src/client/contract.ts'
@@ -44,11 +45,22 @@ interface RowEntry {
   options?: { id: string; order: number }
   inject?: () => RowInjected
 }
+interface ScopeRowInjected {
+  hooks: { languageGate: { getSnapshot(): { status: string } } }
+  load: () => Promise<void>
+  setPatterns: (kind: string, values: readonly string[]) => Promise<void>
+  toggleCheck: (id: string) => Promise<void>
+}
+interface ScopeRowEntry {
+  options?: { id: string; order: number }
+  inject?: () => ScopeRowInjected
+}
 
 const CATALOG: LangGateCatalog = {
   enabled: true,
   defaultLanguage: 'zh-hk',
   defaultRegister: 'colloquial',
+  checks: ['reply-language'],
   options: [
     { id: 'zh-hk:colloquial', label: '繁體中文（香港）口語', language: 'zh-hk', register: 'colloquial' },
     { id: 'en:any', label: 'English', language: 'en', register: 'any' },
@@ -113,6 +125,8 @@ async function bench() {
       .find(entry => entry.component === LanguageChip) as ChipEntry | undefined,
     row: () => ctx.slots.entries('settings.general.item')
       .find(entry => entry.component === LanguageRow) as RowEntry | undefined,
+    scopeRow: () => ctx.slots.entries('settings.general.item')
+      .find(entry => entry.component === LanguageScopeRow) as ScopeRowEntry | undefined,
     setCatalog: (value: LangGateCatalog) => { catalog = value },
   }
 }
@@ -155,18 +169,34 @@ describe('ui-output-language-gate browser plugin', () => {
     await injected.selectDefault('en:any')
   })
 
+  it('registers the check-scope row after the defaults row', async () => {
+    const b = await bench()
+    const scope = b.scopeRow()!
+    expect(scope.options).toEqual({ id: 'language-gate-scope', order: -9 })
+    const injected = scope.inject!()
+    expect(typeof injected.load).toBe('function')
+    expect(typeof injected.setPatterns).toBe('function')
+    expect(typeof injected.toggleCheck).toBe('function')
+    await injected.load()
+    expect(injected.hooks.languageGate.getSnapshot().status).toBe('unavailable')
+    await injected.setPatterns('providers', ['deepseek*'])
+    await injected.toggleCheck('reply-language')
+  })
+
   it('publishes both namespaces through the locale service', async () => {
     const b = await bench()
     expect(b.locale.bind(LANGUAGE_GATE_NS)('off')).toBe('Off')
     expect(b.locale.bind('settings.languageGate')('title')).toBe('Language check')
   })
 
-  it('removes both contributions when the fiber disposes (HMR safety)', async () => {
+  it('removes every contribution when the fiber disposes (HMR safety)', async () => {
     const b = await bench()
     expect(b.chip()).toBeDefined()
     expect(b.row()).toBeDefined()
+    expect(b.scopeRow()).toBeDefined()
     await b.fiber.dispose()
     expect(b.chip()).toBeUndefined()
     expect(b.row()).toBeUndefined()
+    expect(b.scopeRow()).toBeUndefined()
   })
 })

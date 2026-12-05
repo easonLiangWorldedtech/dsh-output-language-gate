@@ -90,6 +90,26 @@ export function matchPath(glob: string, path: string): boolean {
   return suffixes(subject).some(suffix => matcher.test(suffix))
 }
 
+/**
+ * Whether a written path is selected by a check's path globs. Positive globs
+ * decide the candidates — an empty positive set makes every path a candidate —
+ * and a pattern starting with `!` is an exclusion rule: any matching exclusion
+ * overrides the selection to false.
+ * @param patterns - the configured globs; `!`-prefixed entries exclude.
+ * @param path - the path a tool call names.
+ * @returns whether the path is selected.
+ */
+export function matchPaths(patterns: readonly string[], path: string): boolean {
+  const positive: string[] = []
+  const negative: string[] = []
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) negative.push(pattern.slice(1))
+    else positive.push(pattern)
+  }
+  if (positive.length > 0 && !positive.some(glob => matchPath(glob, path))) return false
+  return !negative.some(glob => matchPath(glob, path))
+}
+
 /** Windows drive-absolute or POSIX-absolute path. */
 function isAbsolute(path: string): boolean {
   return /^[A-Za-z]:\//u.test(path) || path.startsWith('/')

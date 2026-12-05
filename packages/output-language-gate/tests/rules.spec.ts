@@ -4,6 +4,7 @@ import {
   commandPayload,
   globToRegExp,
   matchPath,
+  matchPaths,
   matchWorkspace,
   normalizePath,
   stringField,
@@ -43,6 +44,22 @@ describe('glob matching', () => {
     expect(matchWorkspace('C:/work/**', 'C:/work/deepseek-harness')).toBe(true)
     expect(matchWorkspace('c:/WORK', 'C:/work/deepseek-harness')).toBe(true)
     expect(matchWorkspace('C:/elsewhere', 'C:/work/deepseek-harness')).toBe(false)
+  })
+})
+
+describe('path glob negation', () => {
+  it('lets positive globs decide candidates and ! globs exclude them', () => {
+    expect(matchPaths(['*.md'], 'README.md')).toBe(true)
+    expect(matchPaths(['docs/**', '*.md', '!*.zh.md'], 'README.zh.md')).toBe(false)
+    expect(matchPaths(['docs/**', '*.md', '!*.zh.md', '!docs/**/*.zh.md'], 'docs/x.zh.md')).toBe(false)
+    expect(matchPaths(['docs/**', '*.md', '!*.zh.md'], 'docs/x.md')).toBe(true)
+    expect(matchPaths(['*.md', '!*.zh.md'], 'tree/a.txt')).toBe(false)
+  })
+
+  it('treats an empty positive set as every path and exclusions as the only filter', () => {
+    expect(matchPaths(['!*.zh.md'], 'README.md')).toBe(true)
+    expect(matchPaths(['!*.zh.md'], 'README.zh.md')).toBe(false)
+    expect(matchPaths([], 'README.md')).toBe(true)
   })
 })
 

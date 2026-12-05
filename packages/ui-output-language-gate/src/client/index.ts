@@ -1,11 +1,11 @@
 /**
- * Output-language gate surfaces plugin, browser half. Two registration
- * surfaces over one Host capability: a composer chip (`conversation.input.left`)
- * that shows and switches the current Session's checked language and register,
- * and a General-settings row for the deployment-wide switch and default pair.
+ * Output-language gate surfaces plugin, browser half. Registration surfaces
+ * over one Host capability: a composer chip (`conversation.input.left`) that
+ * shows and switches the current Session's checked language and register, plus
+ * two General-settings rows for the deployment defaults and the check scope.
  * Options come from the Host catalog Remote; the current value reads the
- * Session's `langGate` projection; a pick writes `langGate.set`. Both surfaces
- * disappear when the Host composes no gate service.
+ * Session's `langGate` projection; a pick writes `langGate.set`. Every surface
+ * disappears when the Host composes no gate service.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -28,16 +28,20 @@ import { LanguageChip } from './LanguageChip.tsx'
 import type { LanguageChipInjected } from './LanguageChip.tsx'
 import { LanguageRow } from './LanguageRow.tsx'
 import type { LanguageRowInjected } from './LanguageRow.tsx'
+import { LanguageScopeRow } from './LanguageScopeRow.tsx'
+import type { LanguageScopeRowInjected } from './LanguageScopeRow.tsx'
 import {
   LANGUAGE_GATE_NS, LANGUAGE_GATE_SETTINGS_NS, de, en, es, fr, ja, pt, ru, zh,
 } from './locales.ts'
-import { LanguageGateSettingsController } from './settings-store.ts'
+import { LanguageGateSettingsController, type LanguageGatePatternKind } from './settings-store.ts'
 
 export type { LanguageChipInjected, LanguageChipProps } from './LanguageChip.tsx'
 export type { LanguageRowInjected, LanguageRowProps } from './LanguageRow.tsx'
+export type { LanguageScopeRowInjected, LanguageScopeRowProps } from './LanguageScopeRow.tsx'
 export type { LangGateCatalogState } from './catalog.ts'
 export type {
   LanguageGateSettingsState,
+  LanguageGatePatternKind,
 } from './settings-store.ts'
 
 /** Required services (cordis fiber inject), including the gate's Remote namespace. */
@@ -85,6 +89,20 @@ export function apply(ctx: ClientContext): void {
       selectDefault: id => controller.selectDefault(id),
     }),
   }, LanguageRow))
+
+  // The scope row follows the defaults row and writes the same namespace.
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'language-gate-scope',
+    order: -9,
+    locale: LANGUAGE_GATE_SETTINGS_NS,
+    inject: (): LanguageScopeRowInjected => ({
+      hooks: { languageGate: controller.store },
+      load: () => controller.load(),
+      setPatterns: (kind: LanguageGatePatternKind, values: readonly string[]) => controller.setPatterns(kind, values),
+      toggleCheck: id => controller.toggleCheck(id),
+    }),
+  }, LanguageScopeRow))
 
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left',
