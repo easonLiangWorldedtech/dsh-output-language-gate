@@ -2,10 +2,11 @@
  * Output-language gate surfaces plugin, browser half. Registration surfaces
  * over one Host capability: a composer chip (`conversation.input.left`) that
  * shows and switches the current Session's checked language and register, plus
- * two General-settings rows for the deployment defaults and the check scope.
- * Options come from the Host catalog Remote; the current value reads the
- * Session's `langGate` projection; a pick writes `langGate.set`. Every surface
- * disappears when the Host composes no gate service.
+ * a General-settings section for the deployment defaults, the per-model check
+ * scope, and the workspace patterns. Options come from the Host catalog
+ * Remote; the model list from the Host session catalog; the current value
+ * reads the Session's `langGate` projection; a pick writes `langGate.set`.
+ * Every surface disappears when the Host composes no gate service.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -13,7 +14,7 @@ import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 // Type-only: the settings slot types and the shared describe mirror (this
-// package registers a General row).
+// package registers a General-settings section).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // Type-only: the conversation-owned composer slot declaration.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -26,32 +27,49 @@ import { LangGateCatalogDirectory } from './catalog.ts'
 import type { LangGateSelectionWrite } from './contract.ts'
 import { LanguageChip } from './LanguageChip.tsx'
 import type { LanguageChipInjected } from './LanguageChip.tsx'
-import { LanguageRow } from './LanguageRow.tsx'
-import type { LanguageRowInjected } from './LanguageRow.tsx'
-import { LanguageScopeRow } from './LanguageScopeRow.tsx'
-import type { LanguageScopeRowInjected } from './LanguageScopeRow.tsx'
+import { LanguageGateSection } from './LanguageGateSection.tsx'
+import type { LanguageGateSectionInjected } from './LanguageGateSection.tsx'
 import {
-  LANGUAGE_GATE_NS, LANGUAGE_GATE_SETTINGS_NS, de, en, es, fr, ja, pt, ru, zh,
+  LANGUAGE_GATE_NS,
+  LANGUAGE_GATE_SETTINGS_NS,
+  de,
+  en,
+  es,
+  fr,
+  ja,
+  pt,
+  ru,
+  zh,
 } from './locales.ts'
-import { LanguageGateSettingsController, type LanguageGatePatternKind } from './settings-store.ts'
+import { LanguageGateSettingsController } from './settings-store.ts'
 
-export type { LanguageChipInjected, LanguageChipProps } from './LanguageChip.tsx'
-export type { LanguageRowInjected, LanguageRowProps } from './LanguageRow.tsx'
-export type { LanguageScopeRowInjected, LanguageScopeRowProps } from './LanguageScopeRow.tsx'
-export type { LangGateCatalogState } from './catalog.ts'
 export type {
-  LanguageGateSettingsState,
-  LanguageGatePatternKind,
-} from './settings-store.ts'
+  LanguageChipInjected,
+  LanguageChipProps,
+} from './LanguageChip.tsx'
+export type {
+  LanguageGateSectionInjected,
+  LanguageGateSectionProps,
+} from './LanguageGateSection.tsx'
+export type { LangGateCatalogState } from './catalog.ts'
+export type { LanguageGateSettingsState } from './settings-store.ts'
 
 /** Required services (cordis fiber inject), including the gate's Remote namespace. */
 export const inject = [
-  'connection', 'sessions', 'slots', 'locale', 'remote', 'remote.langGate',
-  'remote.settings', 'configForms', 'settingsSchema',
+  'connection',
+  'sessions',
+  'slots',
+  'locale',
+  'remote',
+  'remote.langGate',
+  'remote.settings',
+  'remote.session',
+  'configForms',
+  'settingsSchema',
 ]
 
 /**
- * Client plugin body: register the composer chip and the defaults row.
+ * Client plugin body: register the composer chip and the settings section.
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
@@ -62,56 +80,82 @@ export function apply(ctx: ClientContext): void {
   )
   ctx.effect(
     () => ctx.locale.register(LANGUAGE_GATE_SETTINGS_NS, dictionaries),
-    'ui-output-language-gate: settings row dictionaries',
+    'ui-output-language-gate: settings section dictionaries',
   )
 
   const catalog = new LangGateCatalogDirectory(ctx)
-  ctx.effect(() => () => { catalog.dispose() }, 'ui-output-language-gate: process catalog directory')
+  ctx.effect(
+    () => () => {
+      catalog.dispose()
+    },
+    'ui-output-language-gate: process catalog directory',
+  )
 
-  const select = async (sessionId: SessionId, write: LangGateSelectionWrite): Promise<void> => {
+  const select = async (
+    sessionId: SessionId,
+    write: LangGateSelectionWrite,
+  ): Promise<void> => {
     const result = await ctx.remote.langGate.set({ sessionId, ...write })
-    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+    if (!result.ok)
+      throw new Error(`${result.error.code}: ${result.error.message}`)
   }
 
   // The shared ConfigForm mirror updates after document commits and reconnects.
-  const controller = new LanguageGateSettingsController(ctx.configForms.describe(), ctx, catalog)
-  ctx.effect(() => () => { controller.dispose() }, 'ui-output-language-gate: settings row controller')
+  const controller = new LanguageGateSettingsController(
+    ctx.configForms.describe(),
+    ctx,
+    catalog,
+  )
+  ctx.effect(
+    () => () => {
+      controller.dispose()
+    },
+    'ui-output-language-gate: settings section controller',
+  )
 
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item',
-    id: 'language-gate',
-    order: -10,
-    locale: LANGUAGE_GATE_SETTINGS_NS,
-    inject: (): LanguageRowInjected => ({
-      hooks: { languageGate: controller.store },
-      load: () => controller.load(),
-      setEnabled: enabled => controller.setEnabled(enabled),
-      selectDefault: id => controller.selectDefault(id),
-    }),
-  }, LanguageRow))
+  // Registration-time text (the nav label thunk) shares one bound translate;
+  // copy freshness rides the locale revision.
+  const t = ctx.locale.bind(LANGUAGE_GATE_SETTINGS_NS)
 
-  // The scope row follows the defaults row and writes the same namespace.
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item',
-    id: 'language-gate-scope',
-    order: -9,
-    locale: LANGUAGE_GATE_SETTINGS_NS,
-    inject: (): LanguageScopeRowInjected => ({
-      hooks: { languageGate: controller.store },
-      load: () => controller.load(),
-      setPatterns: (kind: LanguageGatePatternKind, values: readonly string[]) => controller.setPatterns(kind, values),
-      toggleCheck: id => controller.toggleCheck(id),
-    }),
-  }, LanguageScopeRow))
+  // The section follows the Models section in the settings navigation.
+  ctx.slots.inject('settings.section', () =>
+    ctx.slots.register(
+      {
+        name: 'settings.section',
+        id: 'language-gate',
+        order: 20,
+        label: () => t('nav'),
+        locale: LANGUAGE_GATE_SETTINGS_NS,
+        inject: (): LanguageGateSectionInjected => ({
+          hooks: { languageGate: controller.store },
+          load: () => controller.load(),
+          setEnabled: enabled => controller.setEnabled(enabled),
+          selectDefault: id => controller.selectDefault(id),
+          toggleModel: (provider, model) =>
+            controller.toggleModel(provider, model),
+          setEntryLanguage: (key, pairId) =>
+            controller.setEntryLanguage(key, pairId),
+          toggleEntryCheck: (key, id) => controller.toggleEntryCheck(key, id),
+          setWorkspaces: values => controller.setWorkspaces(values),
+        }),
+      },
+      LanguageGateSection,
+    ),
+  )
 
-  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-    name: 'conversation.input.left',
-    id: 'language-gate',
-    order: 60,
-    locale: LANGUAGE_GATE_NS,
-    inject: (_sessionId: SessionId): LanguageChipInjected => ({
-      hooks: { catalog: catalog.store },
-      select,
-    }),
-  }, LanguageChip))
+  ctx.slots.inject('conversation.input.left', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.left',
+        id: 'language-gate',
+        order: 60,
+        locale: LANGUAGE_GATE_NS,
+        inject: (_sessionId: SessionId): LanguageChipInjected => ({
+          hooks: { catalog: catalog.store },
+          select,
+        }),
+      },
+      LanguageChip,
+    ),
+  )
 }

@@ -50,6 +50,8 @@ kind: "package-reference"
 
 check 定義嘅 `paths` glob 揀邊啲寫入檔案會畀佢檢查：正向 glob 決定候選，以 `!` 開頭嘅 glob 就將佢哋排除。內建 `docs-en` check 帶咗 `!*.zh.md`，所以中文 README 檔唔入英文規則。
 
+`scope.entries` 按 provider 同 model 精確匹配准入，並帶住該路由自己的細節：`language`、`register`、`enable` 會取代部署默認值，只作用於該路由嘅 Session。同三份 pattern 清單一樣係 volatile，Settings 頁面可以直接增刪而唔需要重載。條目存在期間 `scope.providers` 同 `scope.models` 失效（只警告一次），`scope.workspaces` 仍然過濾每條路由。
+
 生成的 [configuration catalog](../../../docs/config-catalog.zh.md#deepseek-aidsh-output-language-gate) 列出所有接受的字段。`enable` 与三个 `scope` 清单（`providers`、`models`、`workspaces`）和 `enabled`、`defaultLanguage`、`defaultRegister` 一样是 volatile：在 Settings 页即时编辑，下一次决策读取已提交的值。live 修改 `enable` 会宽松重编译 check 清单——未知或重复的 id 记一条 warning 并跳过，不会让加载失败；`catalog` Remote 的 `checks` 列出所有可启用的 check id。按 Session，`/lang` 选择或清除要求：`/lang` 显示有效选择，`/lang off` 对该 Session 关门，`/lang inherit` 回到部署默认，`/lang zh-hk formal` 钉住语言和语域。Remote `setSelection` 写同一个 projection 给 client UI。
 
 ### 你会得到什么

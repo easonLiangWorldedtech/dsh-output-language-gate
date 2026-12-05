@@ -127,6 +127,25 @@ export interface CheckDefinition {
   judge?: CheckJudgeMode
 }
 
+/**
+ * One per-model check-scope entry stored in `scope.entries`: an exact provider
+ * and model route pair carrying the language, register, and check list that
+ * route's replies use. Every omitted field inherits the Session selection or
+ * the deployment default.
+ */
+export interface ScopeEntry {
+  /** Provider route id; compared exactly against the recorded route. */
+  readonly provider: string
+  /** Model id within the provider; compared exactly against the recorded route. */
+  readonly model: string
+  /** Reply language profile id; omitted inherits the deployment default. */
+  readonly language?: string
+  /** Register the entry's replies use; omitted inherits the deployment default. */
+  readonly register?: RegisterKind
+  /** Enabled check ids for the entry's route; omitted or empty inherits the deployment `enable` list. */
+  readonly enable?: readonly string[]
+}
+
 /** This Session's recorded selection: null fields inherit the deployment default. */
 export interface LangGateSelection {
   /** Whether the gate polices this Session; null inherits the deployment default. */

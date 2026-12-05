@@ -3,35 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-output-language-gate/README.md
 /:
-  en: 1a733264ee4393f1
-  zh: b0863770e3aaf5c4
+  en: 450394b901dd5a74
+  zh: c6262698316b256c
 /deepseek-ai-dsh-client-ui-output-language-gate:
   en: 01cd1350f762ddc2
   zh: d5dfceba94c1d05a
 /deepseek-ai-dsh-client-ui-output-language-gate/summary:
-  en: ce1a505f36fe3d46
-  zh: 0eb22693df3ac6b4
+  en: eba50095a433248b
+  zh: 9580a58c3ffdcea6
 /deepseek-ai-dsh-client-ui-output-language-gate/table-of-contents:
-  en: d152484eb41ac6b4
-  zh: 3eaa889f39470150
+  en: 0acac2a25e915e4e
+  zh: b5cad60e8d505b14
 /deepseek-ai-dsh-client-ui-output-language-gate/use-this-package:
-  en: ceb8921ec543af59
-  zh: 8f5c7e759aaf9d32
+  en: 3ede6ce9754beec6
+  zh: ab010aefc7699f5e
 /deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-composer-chip:
   en: 25e0088c90bfe34a
   zh: ab5fc59dbf066328
-/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-settings-row:
-  en: 97d194fe984c2a8d
-  zh: 3b673a83e0f59613
-/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-check-scope-row:
-  en: 2305dfa5e6bdc2e2
-  zh: b0c797030d3c6d5e
+/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-settings-section:
+  en: e23b4c6eb6cf4559
+  zh: 7f9e438546dd1336
+/deepseek-ai-dsh-client-ui-output-language-gate/use-this-package/the-check-scope:
+  en: c5dd0e3da2e3c90b
+  zh: 79ca39c0876ca898
 /deepseek-ai-dsh-client-ui-output-language-gate/understand-the-implementation:
-  en: 21336baddbe08037
-  zh: 87854180839951da
+  en: e7761554c04c8cd5
+  zh: ad971345b46deb79
 /deepseek-ai-dsh-client-ui-output-language-gate/further-exploration:
-  en: 6a49b1a2eba77074
-  zh: e588727948304f05
+  en: 71b38f269a641f87
+  zh: 84ffa229da692e8d
 /deepseek-ai-dsh-client-ui-output-language-gate/model-experience:
   en: f08b3806071aa46d
   zh: 959200147d443086
@@ -39,8 +39,8 @@
   en: 42e806a96caf370a
   zh: b46fa0a3158f1f8d
 /deepseek-ai-dsh-client-ui-output-language-gate/known-limitations-and-deferred-work:
-  en: bda390760c4ae369
-  zh: 810e782082cf7326
+  en: bba48adc626fb0f9
+  zh: 762f4d93c8a55861
 /deepseek-ai-dsh-client-ui-output-language-gate/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

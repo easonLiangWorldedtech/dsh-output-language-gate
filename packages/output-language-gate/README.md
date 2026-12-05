@@ -50,6 +50,8 @@ Mount the plugin with a config block in the composition:
 
 A check's `paths` globs select the written files it inspects: positive globs decide the candidates, and a glob starting with `!` excludes them. The built-in `docs-en` check carries `!*.zh.md`, so Chinese README files stay outside the English rule.
 
+A `scope.entries` list admits routes by exact provider and model and carries that route's own detail: `language`, `register`, and `enable` replace the deployment defaults for Sessions on that route. Entries are volatile like the pattern lists, so the Settings page can add or drop one without a reload. While entries exist, `scope.providers` and `scope.models` are inert (the gate warns once) and `scope.workspaces` still filters every route.
+
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) lists every accepted field. `enable` and the three `scope` lists (`providers`, `models`, `workspaces`) are volatile like `enabled`, `defaultLanguage`, and `defaultRegister`: edit them live from Settings and the next decision reads the committed value. A live `enable` edit recompiles the check list leniently — an unknown or duplicated id is skipped with a warning — and the `catalog` Remote's `checks` field lists every check id the deployment can enable. Per Session, `/lang` selects or clears the requirement: `/lang` shows the effective selection, `/lang off` disables the gate for the Session, `/lang inherit` returns it to the deployment defaults, and `/lang zh-hk formal` pins a language and register. The Remote `setSelection` writes the same projection for client UIs.
 
 ### What you get
