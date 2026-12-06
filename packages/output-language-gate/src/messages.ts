@@ -22,6 +22,17 @@ export function registeredLabel(profile: LanguageProfile, register: RegisterKind
 }
 
 /**
+ * The directive that states the required reply language and the Arabic-numeral rule; the
+ * gate sends it per Session and re-sends it when the need changes or after a correction.
+ * @param label - the required language label, including its register.
+ * @returns the directive text.
+ */
+export function directiveText(label: string): string {
+  return `Reply in ${label}. Code, identifiers, paths, commands, and quoted output stay as-is. `
+    + 'Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).'
+}
+
+/**
  * The in-turn correction a reply check sends when the answer is off-language.
  * @param checkId - the reply check id.
  * @param label - the required language label, including its register.

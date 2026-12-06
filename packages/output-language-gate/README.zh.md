@@ -44,19 +44,32 @@ kind: "package-reference"
     enable: [chat]
     checks:
       docs: { surface: write, language: zh-hk, paths: ["docs/**/*.md"] }
-    scope: { providers: [], models: [], workspaces: [] }
+    scope:
+      providers: []
+      models: []
+      workspaces: []
+      entries:
+        [
+          {
+            provider: deepseek,
+            model: deepseek-chat,
+            language: en,
+            register: formal,
+            enable: [docs-en],
+          },
+        ]
     judge: { provider: mock, model: mock, onError: allow }
 ```
 
 check 定義嘅 `paths` glob 揀邊啲寫入檔案會畀佢檢查：正向 glob 決定候選，以 `!` 開頭嘅 glob 就將佢哋排除。內建 `docs-en` check 帶咗 `!*.zh.md`，所以中文 README 檔唔入英文規則。
 
-`scope.entries` 按 provider 同 model 精確匹配准入，並帶住該路由自己的細節：`language`、`register`、`enable` 會取代部署默認值，只作用於該路由嘅 Session。同三份 pattern 清單一樣係 volatile，Settings 頁面可以直接增刪而唔需要重載。條目存在期間 `scope.providers` 同 `scope.models` 失效（只警告一次），`scope.workspaces` 仍然過濾每條路由。
+`scope.entries` 按 provider 同 model 精確匹配准入，並帶住該路由自己的細節：`language`、`register`、`enable` 會取代部署默認值，只作用於該路由嘅 Session。同三份 pattern 清單一樣係 volatile，Settings 頁面可以直接增刪而唔需要重載。條目存在期間 `scope.providers` 同 `scope.models` 失效（只警告一次），`scope.workspaces` 仍然過濾每條路由。 Session 若記錄了自己的選擇（`/lang`、composer chip、或 `langGate.setSelection`），任何 route 都會受檢查 —— 明確選擇優先於 scope，因為 scope 只決定哪些 Session 繼承部署默認。
 
-生成的 [configuration catalog](../../../docs/config-catalog.zh.md#deepseek-aidsh-output-language-gate) 列出所有接受的字段。`enable` 与三个 `scope` 清单（`providers`、`models`、`workspaces`）和 `enabled`、`defaultLanguage`、`defaultRegister` 一样是 volatile：在 Settings 页即时编辑，下一次决策读取已提交的值。live 修改 `enable` 会宽松重编译 check 清单——未知或重复的 id 记一条 warning 并跳过，不会让加载失败；`catalog` Remote 的 `checks` 列出所有可启用的 check id。按 Session，`/lang` 选择或清除要求：`/lang` 显示有效选择，`/lang off` 对该 Session 关门，`/lang inherit` 回到部署默认，`/lang zh-hk formal` 钉住语言和语域。Remote `setSelection` 写同一个 projection 给 client UI。
+生成的 [configuration catalog](../../../docs/config-catalog.zh.md#deepseek-aidsh-output-language-gate) 列出所有接受的字段。`enable` 与四个 `scope` 清单（`providers`、`models`、`workspaces`、`entries`）和 `enabled`、`defaultLanguage`、`defaultRegister` 一样是 volatile：在 Settings 页即时编辑，下一次决策读取已提交的值。live 修改 `enable` 会宽松重编译 check 清单——未知或重复的 id 记一条 warning 并跳过，不会让加载失败；`catalog` Remote 的 `checks` 列出所有可启用的 check id。按 Session，`/lang` 选择或清除要求：`/lang` 显示有效选择，`/lang off` 对该 Session 关门，`/lang inherit` 回到部署默认，`/lang zh-hk formal` 钉住语言和语域。Remote `setSelection` 写同一个 projection 给 client UI。
 
 ### 你会得到什么
 
-失败的 reply check 在同一回合前置一条更正 UserMessage，上限 `replyCorrectionsPerTurn`。失败的 write 或 command check 在效果执行前拒绝调用，refusal reason 见[模型体验](#model-experience)。`/lang` 回答有效选择和可用语言 id。Judge 裁决和选择写入记为 `lang-gate/judge` 与 `lang-gate/selection` session events。
+失败的 reply check 在同一回合前置一条更正 UserMessage（每回合最多一条），上限 `replyCorrectionsPerTurn`。失败的 write 或 command check 在效果执行前拒绝调用，refusal reason 见[模型体验](#model-experience)。`/lang` 回答有效选择和可用语言 id。Judge 裁决和选择写入记为 `lang-gate/judge` 与 `lang-gate/selection` session events。
 
 ---
 
@@ -67,7 +80,7 @@ check 定義嘅 `paths` glob 揀邊啲寫入檔案會畀佢檢查：正向 glob 
 <details>
 <summary>实现内部——点击展开</summary>
 
-Service（[src/index.ts](src/index.ts)）经文件化扩展点 watch 三个面：`agent/pre-step` 在下一次模型调用之前前置更正，`agent/turn-stopping` 在回合结束而没有更正时 steer，`tools/pre-execute` 拒绝调用。优先次序是 Session 选择（projection `langGate`，state version 1）> 已启用 check 的语言和语域 > volatile 部署默认（`defaultLanguage`、`defaultRegister`）。Check 在 load 时编译：未知 id、孤儿配置、重复 pattern、未定义 surface 全部大声失败。live 修改 `enable` 后清单宽松重编译——未知与重复 id 记 warning 跳过——`scope` 每次决策时读取，所以两者跟随 Settings 写入而无需 remount。分类（[src/classify.ts](src/classify.ts)）测量 script 占比、简体-only 字符、语域标记，对照可配置边界（`classifier`）；可选 judge（[src/judge.ts](src/judge.ts)）仲裁 `gray` borderline 裁决或每次 `always` 违反，并按 `onError` 政策 fail-open 或 fail-closed。Scope（`providers`、`models`、`workspaces`）让门避开不该管的路由。所有贡献经 `ctx.effect`/`ctx.on` 登记，HMR dispose 移除全部 listener。
+Service（[src/index.ts](src/index.ts)）经文件化扩展点 watch 三个面：`agent/pre-step` 在下一次模型调用之前前置每 Session 的语言 directive（只在需求变更时重发；需求记录是持久的 session projection（`langGateDirective`），host 重启或跨 turn 重建嘅 Session 物件都保留记录）和任何更正，`agent/turn-stopping` 在回合结束而没有更正时 steer（per-turn 标记让每回合最多一条更正），`tools/pre-execute` 拒绝调用。优先次序是 Session 选择（projection `langGate`，state version 1）> 匹配的路由条目 > 已启用 check 的语言和语域 > volatile 部署默认（`defaultLanguage`、`defaultRegister`）；明确的 Session 选择也绕过 scope。Check 在 load 时编译：未知 id、孤儿配置、重复 pattern、未定义 surface 全部大声失败。live 修改 `enable` 后清单宽松重编译——未知与重复 id 记 warning 跳过——`scope` 每次决策时读取，所以两者跟随 Settings 写入而无需 remount。分类（[src/classify.ts](src/classify.ts)）测量 script 占比、简体-only 字符、语域标记，对照可配置边界（`classifier`）；可选 judge（[src/judge.ts](src/judge.ts)）仲裁 `gray` borderline 裁决或每次 `always` 违反，并按 `onError` 政策 fail-open 或 fail-closed。Scope（`providers`、`models`、`workspaces`、`entries`）让门避开不该管的路由；配置的条目准入其精确路由并带该路由的 reply 细节。所有贡献经 `ctx.effect`/`ctx.on` 登记，HMR dispose 移除全部 listener。
 
 </details>
 
@@ -91,7 +104,13 @@ Service（[src/index.ts](src/index.ts)）经文件化扩展点 watch 三个面�
 
 #### 模型看到什么
 
-reply check 失败而每回合更正预算未用完时，门在下一次请求前置一条更正 UserMessage；write 或 command check 失败时，denial reason 取代调用的 result。配置了 judge 时，judge 收到一次单回合分类请求，带下面固定的 system instruction。Code、identifiers、file paths、commands、quoted output 永远不算 prose。
+每个 Session 以一条简短 directive UserMessage 开始，说明要求的语言、语域同 Arabic 数字规则；语言需求变更（chip、`/lang`、entry 语言、admission 变化）时会再发一次，更正唔会触发重发；记录是持久的 session projection，host 重启或跨 turn 重建嘅 Session 物件（rehydration）都会保留，重启后唔会重发。回复合规就停。每 Session 加每次变更只花一条短消息，不是每 turn 一条，也不食更正预算。reply check 失败而每回合更正预算未用完时，门在下一次请求前置一条更正 UserMessage；write 或 command check 失败时，denial reason 取代调用的 result。配置了 judge 时，judge 收到一次单回合分类请求，带下面固定的 system instruction。Code、identifiers、file paths、commands、quoted output 永远不算 prose。
+
+##### Directive 模板
+
+```markdown
+Reply in <label>. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).
+```
 
 ##### 更正模板
 
@@ -113,7 +132,7 @@ You check whether a piece of text is written in one required language and regist
 
 #### Token 影响
 
-Conditional。更正只在 reply check 失败而预算仍在时进入下一次请求；配置了 judge route 时，每次 `gray` borderline 或 `always` 违反加一次独立单回合请求。门对路由 inactive、回复通过、或预算用尽时 zero-direct effect。
+Conditional。directive 每个 Session 进入一次，语言需求变更再加一次；更正只在 reply check 失败而预算仍在时进入下一次请求；配置了 judge route 时，每次 `gray` borderline 或 `always` 违反加一次独立单回合请求。门对路由 inactive、回复通过、或预算用尽时 zero-direct effect。
 
 #### KV Cache 影响
 
@@ -123,11 +142,12 @@ Conditional。更正只在 reply check 失败而预算仍在时进入下一次�
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **启发式分类**——script 占比和标记边界可能误判 code-heavy 或混合 script 的 prose；可选 judge 收窄但不消除误判。所有边界都是 `classifier` Config 字段。
+- **启发式分类**——script 占比和标记边界可能误判 code-heavy 或混合 script 的 prose；可选 judge 收窄但不消除误判。所有边界都是 `classifier` Config 字段。量度前会剥走 code、URL、front matter、表格、版本字串、路径、斜杠相连 token、含数字的 identifier 和句中全大写缩写，所以技术档案名和模型 id 不会拖低汉字比例。
 - **reply 面只更正、不 block**——用尽每回合预算的最终答案会保持离语言；只有 write 与 command 面拒绝。
 - **Judge 延迟**——`always` 每次违反多一次模型调用；在意延迟就选 `gray` 或快的 judge route。
 - **Command check 只检查声明的 capture**——command check 读 `commandPattern` capture；pattern 外的命令不检查。
 - **短回复通过**——prose 少于 `classifier.minProseChars` 太短无法判断，fail-open。
+- **Directive 係提示，唔係強制**——模型就算有 Arabic-numeral 嗰句，都仍然可能用中文數字寫法；classifier 量度嘅係 script 占比同語域標記，唔量度數字寫法。
 
 <a id="dev-note"></a>
 

@@ -44,19 +44,32 @@ Mount the plugin with a config block in the composition:
     enable: [chat]
     checks:
       docs: { surface: write, language: zh-hk, paths: ["docs/**/*.md"] }
-    scope: { providers: [], models: [], workspaces: [] }
+    scope:
+      providers: []
+      models: []
+      workspaces: []
+      entries:
+        [
+          {
+            provider: deepseek,
+            model: deepseek-chat,
+            language: en,
+            register: formal,
+            enable: [docs-en],
+          },
+        ]
     judge: { provider: mock, model: mock, onError: allow }
 ```
 
 A check's `paths` globs select the written files it inspects: positive globs decide the candidates, and a glob starting with `!` excludes them. The built-in `docs-en` check carries `!*.zh.md`, so Chinese README files stay outside the English rule.
 
-A `scope.entries` list admits routes by exact provider and model and carries that route's own detail: `language`, `register`, and `enable` replace the deployment defaults for Sessions on that route. Entries are volatile like the pattern lists, so the Settings page can add or drop one without a reload. While entries exist, `scope.providers` and `scope.models` are inert (the gate warns once) and `scope.workspaces` still filters every route.
+A `scope.entries` list admits routes by exact provider and model and carries that route's own detail: `language`, `register`, and `enable` replace the deployment defaults for Sessions on that route. Entries are volatile like the pattern lists, so the Settings page can add or drop one without a reload. While entries exist, `scope.providers` and `scope.models` are inert (the gate warns once) and `scope.workspaces` still filters every route. A Session that recorded its own selection — `/lang`, the composer chip, or `langGate.setSelection` — is policed on any route: an explicit choice outranks the scope, because the scope only decides which Sessions inherit the deployment defaults.
 
-The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) lists every accepted field. `enable` and the three `scope` lists (`providers`, `models`, `workspaces`) are volatile like `enabled`, `defaultLanguage`, and `defaultRegister`: edit them live from Settings and the next decision reads the committed value. A live `enable` edit recompiles the check list leniently — an unknown or duplicated id is skipped with a warning — and the `catalog` Remote's `checks` field lists every check id the deployment can enable. Per Session, `/lang` selects or clears the requirement: `/lang` shows the effective selection, `/lang off` disables the gate for the Session, `/lang inherit` returns it to the deployment defaults, and `/lang zh-hk formal` pins a language and register. The Remote `setSelection` writes the same projection for client UIs.
+The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) lists every accepted field. `enable` and the `scope` lists (`providers`, `models`, `workspaces`, `entries`) are volatile like `enabled`, `defaultLanguage`, and `defaultRegister`: edit them live from Settings and the next decision reads the committed value. A live `enable` edit recompiles the check list leniently — an unknown or duplicated id is skipped with a warning — and the `catalog` Remote's `checks` field lists every check id the deployment can enable. Per Session, `/lang` selects or clears the requirement: `/lang` shows the effective selection, `/lang off` disables the gate for the Session, `/lang inherit` returns it to the deployment defaults, and `/lang zh-hk formal` pins a language and register. The Remote `setSelection` writes the same projection for client UIs.
 
 ### What you get
 
-A reply check that fails prepends one correction UserMessage in the same turn, capped at `replyCorrectionsPerTurn`. A write or command check that fails denies the call before its effect runs with the refusal reason quoted in [Model Experience](#model-experience). `/lang` answers with the effective selection and the available language ids. Judge verdicts and selection writes are recorded as `lang-gate/judge` and `lang-gate/selection` session events.
+A reply check that fails prepends one correction UserMessage in the same turn (at most one per turn), capped at `replyCorrectionsPerTurn`. A write or command check that fails denies the call before its effect runs with the refusal reason quoted in [Model Experience](#model-experience). `/lang` answers with the effective selection and the available language ids. Judge verdicts and selection writes are recorded as `lang-gate/judge` and `lang-gate/selection` session events.
 
 ---
 
@@ -67,7 +80,7 @@ A reply check that fails prepends one correction UserMessage in the same turn, c
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The Service ([src/index.ts](src/index.ts)) watches three surfaces through documented extension points: `agent/pre-step` prepends the correction before the next model call, `agent/turn-stopping` steers it when the turn ends without one, and `tools/pre-execute` denies the call. Precedence is the Session selection (projection `langGate`, state version 1) over the enabled check's language and register, over the volatile deployment defaults (`defaultLanguage`, `defaultRegister`). Checks compile at load: unknown ids, orphaned configuration, duplicate patterns, and undefined surfaces fail loud. After a live `enable` edit the list recompiles leniently — unknown and duplicated ids are skipped with a warning — and `scope` is read per decision, so both follow Settings writes without a remount. Classification ([src/classify.ts](src/classify.ts)) measures script shares, Simplified-only characters, and register markers against configurable bounds (`classifier`); the optional judge ([src/judge.ts](src/judge.ts)) arbitrates `gray` borderline verdicts or every `always` violation and fails open or closed through its `onError` policy. Scope (`providers`, `models`, `workspaces`) keeps the gate off routes it should not police. Every contribution is registered through `ctx.effect`/`ctx.on`, so HMR disposal removes all listeners.
+The Service ([src/index.ts](src/index.ts)) watches three surfaces through documented extension points: `agent/pre-step` prepends the per-Session language directive (re-sent only when the need changes; the need record is a durable session projection (`langGateDirective`), so a host restart or a Session object rebuilt between turns keeps it) and any correction before the next model call, `agent/turn-stopping` steers a correction when the turn ends without one (a per-turn mark keeps each turn to one correction), and `tools/pre-execute` denies the call. Precedence is the Session selection (projection `langGate`, state version 1), then the matched route entry, then the enabled check's language and register, over the volatile deployment defaults (`defaultLanguage`, `defaultRegister`); an explicit Session selection also bypasses the scope. Checks compile at load: unknown ids, orphaned configuration, duplicate patterns, and undefined surfaces fail loud. After a live `enable` edit the list recompiles leniently — unknown and duplicated ids are skipped with a warning — and `scope` is read per decision, so both follow Settings writes without a remount. Classification ([src/classify.ts](src/classify.ts)) measures script shares, Simplified-only characters, and register markers against configurable bounds (`classifier`); the optional judge ([src/judge.ts](src/judge.ts)) arbitrates `gray` borderline verdicts or every `always` violation and fails open or closed through its `onError` policy. Scope (`providers`, `models`, `workspaces`, `entries`) keeps the gate off routes it should not police; configured entries admit their exact routes and carry per-route reply detail. Every contribution is registered through `ctx.effect`/`ctx.on`, so HMR disposal removes all listeners.
 
 </details>
 
@@ -91,7 +104,13 @@ The Service ([src/index.ts](src/index.ts)) watches three surfaces through docume
 
 #### What the model sees
 
-When a reply check fails and the per-turn correction budget remains, the gate prepends a correction UserMessage to the next request; when a write or command check fails, the denial reason replaces the call's result. The judge, when configured, receives a single-turn classification request with the fixed system instruction below. Code, identifiers, file paths, commands, and quoted output never count as prose.
+Each Session begins with one short directive UserMessage stating the required language, register, and the Arabic-numeral rule; the gate re-sends it only when the language need changes (a chip, `/lang`, an entry language, or admission change) — a correction never re-sends it — and stops while replies comply. The record is a durable session projection, so a host restart or a Session object rebuilt between turns (rehydration) keeps it — a restarted host does not re-send it. It costs one short message per Session plus one per need change, not per turn, and does not consume the correction budget. When a reply check fails and the per-turn correction budget remains, the gate prepends a correction UserMessage to the next request; when a write or command check fails, the denial reason replaces the call's result. The judge, when configured, receives a single-turn classification request with the fixed system instruction below. Code, identifiers, file paths, commands, and quoted output never count as prose.
+
+##### Directive template
+
+```markdown
+Reply in <label>. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).
+```
 
 ##### Correction template
 
@@ -113,7 +132,7 @@ You check whether a piece of text is written in one required language and regist
 
 #### Token effect
 
-Conditional. The correction enters the next request only when a reply check fails and the budget remains; the judge adds one independent single-turn request per `gray` borderline or `always` violation when a judge route is configured. Zero-direct effect when the gate is inactive for the route, the reply passes, or the budget is spent.
+Conditional. The directive enters each Session once, plus once per language-need change; the correction enters the next request only when a reply check fails and the budget remains; the judge adds one independent single-turn request per `gray` borderline or `always` violation when a judge route is configured. Zero-direct effect when the gate is inactive for the route, the reply passes, or the budget is spent.
 
 #### KV Cache effect
 
@@ -123,11 +142,12 @@ Append-only. The correction appends to the request message list; the system prom
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Heuristic classification** — script-share and marker thresholds can misjudge code-heavy or mixed-script prose; the optional judge narrows but does not eliminate misjudgments. Every bound is a `classifier` Config field.
+- **Heuristic classification** — script-share and marker thresholds can misjudge code-heavy or mixed-script prose; the optional judge narrows but does not eliminate misjudgments. Every bound is a `classifier` Config field. Stripping removes code, URLs, front matter, tables, version strings, paths, slash-joined tokens, digit-bearing identifiers, and mid-sentence all-caps abbreviations before measuring, so technical file names and model ids do not drag the Han share down.
 - **The reply surface corrects, never blocks** — a final answer that exhausts the per-turn budget stays off-language; only write and command surfaces deny.
 - **Judge latency** — `always` judges every violation with one extra model call; choose `gray` or a fast judge route when latency matters.
 - **Command checks inspect declared captures only** — a command check reads the `commandPattern` capture; commands outside the pattern are unchecked.
 - **Short replies pass** — prose under `classifier.minProseChars` is too short to judge and fails open.
+- **The directive is a hint, not enforcement** — the model may still write numerals in words despite the Arabic-numeral sentence; the classifier measures script shares and register markers, not numeral notation.
 
 <a id="dev-note"></a>
 

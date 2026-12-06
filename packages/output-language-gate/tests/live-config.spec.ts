@@ -66,7 +66,12 @@ async function followUp(ctx: Context, agent: Agent): Promise<void> {
 
 function corrections(agent: Agent): string[] {
   return agent.session.snapshotEvents()
-    .filter((event): event is SessionEvent<'user/message'> => event.type === 'user/message' && event.data.source.kind === 'output-language-gate')
+    .filter(
+      (event): event is SessionEvent<'user/message'> =>
+        event.type === 'user/message' &&
+        event.data.source.kind === 'output-language-gate' &&
+        event.data.source.form === 'notice',
+    )
     .map(event => event.data.content.map(block => block.type === 'text' ? block.text : '').join(''))
 }
 

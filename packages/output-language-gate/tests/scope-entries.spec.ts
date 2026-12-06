@@ -112,7 +112,8 @@ function corrections(agent: Agent): string[] {
     .filter(
       (event): event is SessionEvent<'user/message'> =>
         event.type === 'user/message' &&
-        event.data.source.kind === 'output-language-gate',
+        event.data.source.kind === 'output-language-gate' &&
+        event.data.source.form === 'notice',
     )
     .map(event =>
       event.data.content
@@ -339,5 +340,54 @@ describe('route entries', () => {
       language: 'zh-hk',
       register: 'colloquial',
     })
+  })
+})
+
+describe('explicit selection precedence', () => {
+  it('checks a route outside the scope when the Session recorded an explicit selection', async () => {
+    const { ctx } = await harness([textResponse(CHINESE), textResponse(CHINESE), textResponse(CHINESE)], { scope: scope([], { providers: ['other*'] }) })
+    const chosen = await turn(ctx)
+    expect(corrections(chosen)).toHaveLength(0)
+    ctx.langGate.set(chosen.session, { enabled: true, language: 'en' })
+    await followUp(ctx, chosen)
+    expect(corrections(chosen)).toHaveLength(1)
+    const fresh = await turn(ctx)
+    expect(corrections(fresh)).toHaveLength(0)
+  })
+
+  it('admits a recorded language without an explicit enable and skips enabled: false', async () => {
+    const { ctx } = await harness([textResponse(CHINESE), textResponse(CHINESE), textResponse(CHINESE), textResponse(CHINESE)], { scope: scope([], { providers: ['other*'] }) })
+    const chosen = await turn(ctx)
+    ctx.langGate.set(chosen.session, { language: 'en' })
+    await followUp(ctx, chosen)
+    expect(corrections(chosen)).toHaveLength(1)
+    const off = await turn(ctx)
+    ctx.langGate.set(off.session, { enabled: false, language: 'en' })
+    await followUp(ctx, off)
+    expect(corrections(off)).toHaveLength(0)
+  })
+
+  it('checks write calls on an out-of-scope route once the Session selected explicitly', async () => {
+    const { ctx } = await harness([
+      toolCallResponse('c1', 'write', { file_path: 'tree/a.md', content: CHINESE }),
+      textResponse('done'),
+      toolCallResponse('c2', 'write', { file_path: 'tree/a.md', content: CHINESE }),
+      textResponse('done'),
+    ], { enable: ['docs-en'], scope: scope([], { providers: ['other*'] }) })
+    registerWrite(ctx)
+    const chosen = await turn(ctx)
+    expect(toolResults(chosen)).toContain('written')
+    ctx.langGate.set(chosen.session, { enabled: true })
+    await followUp(ctx, chosen)
+    expect(toolResults(chosen)).toContain('language gate rejected')
+  })
+
+  it('keeps the entry detail while the selection records a different language', async () => {
+    const { ctx } = await harness([textResponse(ENGLISH), textResponse(ENGLISH)], { scope: scope([{ ...ENTRY, language: 'en' }]) })
+    const first = await turn(ctx)
+    expect(corrections(first)).toHaveLength(0)
+    ctx.langGate.set(first.session, { language: 'zh-hk' })
+    await followUp(ctx, first)
+    expect(corrections(first)).toHaveLength(1)
   })
 })

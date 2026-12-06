@@ -80,7 +80,12 @@ it('boots through the Loader and gates model-visible output', async () => {
   agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
   await waitForIdle(ctx, agent)
   const corrections = agent.session.snapshotEvents()
-    .filter((event): event is SessionEvent<'user/message'> => event.type === 'user/message' && event.data.source.kind === 'output-language-gate')
+    .filter(
+      (event): event is SessionEvent<'user/message'> =>
+        event.type === 'user/message' &&
+        event.data.source.kind === 'output-language-gate' &&
+        event.data.source.form === 'notice',
+    )
     .map(event => event.data.content.map(block => (block.type === 'text' ? block.text : '')).join(''))
   expect(corrections.length).toBeGreaterThan(0)
   expect(JSON.stringify(corrections)).toContain('not written in the required language')

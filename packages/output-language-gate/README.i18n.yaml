@@ -21,14 +21,14 @@
   en: 6c2e4a097f00f902
   zh: efdc736e421d0091
 /deepseek-ai-dsh-output-language-gate/use-this-package/setting-it-up:
-  en: 7cd3b6a06d7645dd
-  zh: b73d01f383e212f6
+  en: 0ae0fa9db20202db
+  zh: 71621f7ba70aa08a
 /deepseek-ai-dsh-output-language-gate/use-this-package/what-you-get:
-  en: a42bb231e63e0ac2
-  zh: abff9e59b94f2529
+  en: 474c76d17c21ebd6
+  zh: 512d7edf9e28fe98
 /deepseek-ai-dsh-output-language-gate/understand-the-implementation:
-  en: 31fbed840fa15d69
-  zh: efbb5d8da26fa662
+  en: 7fd67788ab27418e
+  zh: a8677c100ebd220a
 /deepseek-ai-dsh-output-language-gate/further-exploration:
   en: b4f1d58b28b0a9d7
   zh: 7b253c55dbed1f36
@@ -39,8 +39,11 @@
   en: cd8530c72534ee6b
   zh: 16dbf6046e7e51fd
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees:
-  en: 80a82a511faffda6
-  zh: a34bf8b70a324ab1
+  en: d37f9bb5feb18480
+  zh: 58c4439acf9add16
+/deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees/directive-template:
+  en: 6babcadd6e699636
+  zh: b2e3f805eed49685
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees/correction-template:
   en: 1000f6a0ee67da63
   zh: e2e8d35fa55ab380
@@ -51,14 +54,14 @@
   en: 338d7918f42eafdb
   zh: 338d7918f42eafdb
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/token-effect:
-  en: 25b3c1bcf0556a32
-  zh: e17fa48abe5353a1
+  en: 0619d175ae86d41e
+  zh: a80da29f82cf017c
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/kv-cache-effect:
   en: d07654ebe937db20
   zh: 80d2080d1ed6e7eb
 /deepseek-ai-dsh-output-language-gate/known-limitations-and-deferred-work:
-  en: 21b8071f47f3c651
-  zh: e4e17a7928e7d72c
+  en: a0722cc77e630eb9
+  zh: 0ac6f829dfd4bca7
 /deepseek-ai-dsh-output-language-gate/known-limitations-and-deferred-work/dev-note:
   en: f13c5cff0a265828
   zh: cb2df0c1b16c05b6

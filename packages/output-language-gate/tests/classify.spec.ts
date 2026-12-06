@@ -55,6 +55,54 @@ describe('stripProse', () => {
   })
 })
 
+
+describe('technical identifiers', () => {
+  const tech = '呢份報告記錄咗 M5 Max 機上跑 oMLX 0.8.5 嘅基準測試：Qwen4-35B-A3B 用 oQ4e-mtp 量化，block 8192、token/s 同 KV cache 嘅設定都寫咗入 C:/work/bench/result.md，V26.12.1 嘅回歸測試見 /api/status，2.00bpw 嘅 TRC 數值同 PLE 開關都有記低，方便之後跟進。'
+  const enTech = 'This report records the benchmark of oMLX 0.8.5 on M5 Max: Qwen4-35B-A3B quantized with oQ4e-mtp, block 8192, token/s and KV cache settings are written into C:/work/bench/result.md, the V26.12.1 regression is at /api/status, and the 2.00bpw TRC numbers and PLE switch are logged.'
+
+  it('passes Traditional technical prose with bare identifiers', () => {
+    const result = classify(tech, zhHK, 'colloquial')
+    expect(result.ok).toBe(true)
+    expect(result.stats.shares.han).toBeGreaterThanOrEqual(0.5)
+  })
+
+  it('still rejects the same content as English prose', () => {
+    const result = classify(enTech, zhHK, 'any')
+    expect(result.ok).toBe(false)
+    expect(result.kind).toBe('script')
+  })
+
+  it('passes identifier-only text through the minProseChars rule', () => {
+    const result = classify('M5 Max oMLX 0.8.5 Qwen4-35B-A3B oQ4e-mtp V26.12.1 2.00bpw C:/work/bench/result.md', zhHK, 'any')
+    expect(result.ok).toBe(true)
+    expect(result.detail).toContain('too short')
+  })
+
+  it('keeps the Simplified rule independent of the stripping', () => {
+    const text = '呢份報告有三个这说时嘅字，M5 Max 同 oMLX 0.8.5 都寫咗入 C:/work/bench/result.md，KV cache 同 TRC 數值都記低咗，內容大致相同。'
+    const result = classify(text, zhHK, 'any')
+    expect(result.ok).toBe(false)
+    expect(result.kind).toBe('simplified')
+  })
+
+  it('strips versions, paths, digit identifiers, and mid-sentence caps', () => {
+    const stripped = stripProse('M5 Max oMLX 0.8.5 V26.12.1 2.00bpw C:/work/a.md /api/status ./tmp/x token/s Qwen4-35B-A3B block 8192. MTP KV TRC\nPLE 中文散文')
+    expect(stripped).toContain('中文散文')
+    expect(stripped).toContain('Max')
+    expect(stripped).toContain('block')
+    expect(stripped).toContain('MTP')
+    expect(stripped).toContain('PLE')
+    expect(stripped).not.toContain('0.8.5')
+    expect(stripped).not.toContain('V26.12.1')
+    expect(stripped).not.toContain('C:/work')
+    expect(stripped).not.toContain('/api/status')
+    expect(stripped).not.toContain('8192')
+    expect(stripped).not.toContain('Qwen4')
+    expect(stripped).not.toContain('KV')
+    expect(stripped).not.toContain('TRC')
+    expect(stripProse('TRC 中文散文')).toBe('TRC 中文散文')
+  })
+})
 describe('classify', () => {
   it('accepts Traditional Chinese colloquial prose', () => {
     const result = classify(colloquial, zhHK, 'colloquial')

@@ -80,8 +80,10 @@ const EMPTY_COUNTS = (): Record<ScriptName, number> => ({ han: 0, latin: 0, kana
 
 /**
  * Remove everything that is not prose: fenced and inline code, HTML comments,
- * links and bare URLs, leading front matter, table separator rows, and any
- * configured ignore pattern.
+ * links and bare URLs, leading front matter, table separator rows, bare
+ * technical tokens (version strings, drive and slash paths, digit-bearing
+ * identifiers, and mid-sentence all-caps abbreviations), and any configured
+ * ignore pattern.
  * @param text - the authored text.
  * @param ignorePatterns - extra regular expressions removed before counting.
  * @returns the prose the classifier counts.
@@ -95,8 +97,16 @@ export function stripProse(text: string, ignorePatterns: readonly string[] = [])
     .replace(/!?\[[^\]]*\]\([^)]*\)/gu, ' ')
     .replace(/(?:https?|file):\/\/\S+/gu, ' ')
     .replace(/www\.\S+/gu, ' ')
+    .replace(/[A-Za-z]?\d+(?:\.\d+)+[A-Za-z]*/gu, ' ')
+    .replace(/[A-Za-z]:[/\\][A-Za-z0-9._\-/\\]*/gu, ' ')
+    .replace(/(?:\.{1,2}\/)?\/?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+/gu, ' ')
+    .replace(/\b[A-Za-z]*\d[A-Za-z0-9]*\b/gu, ' ')
   out = out.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/u, ' ')
   out = out.replace(/^[ \t]*\|?[ \t:|-]+\|[ \t:|-]*$/gmu, ' ')
+  out = out.replace(/\b[A-Z]{2,6}\b/gu, (match: string, offset: number, source: string) => {
+    const before = source.slice(0, offset)
+    return before === '' || /[.!?]\s+$/.test(before) || /\n\s*$/.test(before) ? match : ' '
+  })
   for (const pattern of ignorePatterns) {
     out = out.replace(new RegExp(pattern, 'gu'), ' ')
   }

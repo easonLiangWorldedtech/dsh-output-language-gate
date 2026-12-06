@@ -48,6 +48,17 @@ declare module '@deepseek-ai/dsh-session/types' {
       verdict: 'pass' | 'fail'
       response: string
     }
+    /**
+     * One directive-need record for this Session: the effective language key
+     * the gate last directed. Log-only: it makes the injection decision
+     * reconstructable, so a Session already directed under one key is not
+     * re-directed after a host restart or a rebuilt Session object. The
+     * directive message itself is a user/message event.
+     * @param data - the effective language key (`label|register`) the gate last directed.
+     */
+    'lang-gate/directive': {
+      key: string
+    }
   }
 }
 
@@ -154,6 +165,12 @@ export interface LangGateSelection {
   language: string | null
   /** Register; null inherits the deployment default. */
   register: SelectionRegister
+}
+
+/** This Session's recorded directive-need state. */
+export interface LangGateDirectiveState {
+  /** The effective language key (`label|register`) the gate last directed; null means no record yet. */
+  key: string | null
 }
 
 /** One selectable option the client renders. */

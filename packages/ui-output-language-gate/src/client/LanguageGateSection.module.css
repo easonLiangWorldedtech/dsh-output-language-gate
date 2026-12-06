@@ -1,57 +1,128 @@
-/* General-settings language-gate section: defaults, per-model scope, workspaces. */
+/* General-settings language-gate section: one settings card per topic —
+ * defaults, per-model check scope, workspaces. Cards share the settings
+ * material with the Models section's row cards; every color resolves through
+ * a `--dsw-alias-*` token. */
 
 .page {
   display: flex;
   flex-direction: column;
   gap: 24px;
+  max-width: 720px;
   min-width: 0;
   padding: 8px 0 16px;
-}
-
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.sectionText {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.sectionTitle {
   color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  line-height: 20px;
+}
+
+.pageHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pageTitle {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 500;
+  color: var(--dsw-alias-label-primary);
 }
 
-.sectionDesc {
-  color: var(--dsw-alias-label-caption);
-  font-size: 12px;
-  line-height: 16px;
+.pageIntro {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
-.defaultsRow {
+/* One card per settings topic; the material matches ModelsSection's rowCard. */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+  padding: 12px 14px;
+}
+
+/* Card heading: the green accent bar beside the title, description beneath. */
+.cardHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cardTitleRow {
   display: flex;
   align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cardBar {
+  flex: none;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.cardDesc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* Settings rows: label left, control right, hairline between rows. */
+.rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+  padding: 10px 0;
+}
+
+.row + .row {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.rowTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.rowDesc {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* Model catalog: one secondary heading per provider, one row per model. */
+.groups {
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  flex-wrap: wrap;
-}
-
-.error {
-  color: var(--dsw-alias-state-error-primary);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.hint {
-  color: var(--dsw-alias-label-dimmed);
-  font-size: 12px;
-  line-height: 16px;
 }
 
 .group {
@@ -62,26 +133,72 @@
 }
 
 .groupName {
-  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
   font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
 }
 
-.modelRow {
+.models {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 4px 0 4px 12px;
 }
 
+.modelBlock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.modelBlock + .modelBlock {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+/* The checkbox's own label is the whole row: model name left, check box
+ * right. The two-class selector outranks the primitive's .checkbox. */
+.modelBlock > .modelCheckbox {
+  display: flex;
+  width: 100%;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.modelCheckbox > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Checked-model details stay inside the model's block, indented under it. */
 .details {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
-  padding-left: 24px;
+  margin: 2px 0 6px 7px;
+  padding: 2px 0 2px 16px;
+  border-left: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.detailRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.detailLabel {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
 }
 
 .checks {
@@ -92,52 +209,62 @@
 }
 
 .checksTitle {
-  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
 }
 
 .checksList {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 6px 16px;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.fieldLabel {
-  color: var(--dsw-alias-label-secondary);
+.error {
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.hint {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .fieldControl {
+  width: 320px;
+  max-width: 100%;
   min-width: 0;
 }
 
+/* Selector pills: the default row carries the standard control size; the
+ * nested entry picker stays compact. */
 .selector {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: 220px;
-  height: 28px;
-  padding: 0 8px 0 12px;
-  border: 1px solid var(--dsw-alias-border-secondary);
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  line-height: 20px;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
   cursor: pointer;
 }
 
+@media (hover: hover) {
+  .selector:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
 .selector:disabled {
-  color: var(--dsw-alias-label-dimmed);
+  opacity: 0.5;
   cursor: default;
 }
 
@@ -146,8 +273,16 @@
     var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 
+.entrySelector {
+  height: 28px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
 .chevron {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: none;
   color: var(--dsw-alias-label-caption);
 }

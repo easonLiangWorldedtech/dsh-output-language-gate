@@ -58,7 +58,12 @@ function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
 
 function corrections(agent: Agent): string[] {
   return agent.session.snapshotEvents()
-    .filter((event): event is SessionEvent<'user/message'> => event.type === 'user/message' && event.data.source.kind === 'output-language-gate')
+    .filter(
+      (event): event is SessionEvent<'user/message'> =>
+        event.type === 'user/message' &&
+        event.data.source.kind === 'output-language-gate' &&
+        event.data.source.form === 'notice',
+    )
     .map(event => event.data.content.map(block => block.type === 'text' ? block.text : '').join(''))
 }
 
@@ -85,7 +90,12 @@ describe('reply surface', () => {
     expect(found[0]).toContain('not written in the required language: 繁體中文（香港）口語')
     expect(found[0]).toContain('Do not mention this correction.')
     const source = agent.session.snapshotEvents()
-      .filter((event): event is SessionEvent<'user/message'> => event.type === 'user/message' && event.data.source.kind === 'output-language-gate')
+      .filter(
+        (event): event is SessionEvent<'user/message'> =>
+          event.type === 'user/message' &&
+          event.data.source.kind === 'output-language-gate' &&
+          event.data.source.form === 'notice',
+      )
     expect(source[0]?.data.source).toMatchObject({ kind: 'output-language-gate', form: 'notice', summary: 'chat reply language' })
   })
 

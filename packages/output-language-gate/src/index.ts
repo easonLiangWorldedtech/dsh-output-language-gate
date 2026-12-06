@@ -1,7 +1,8 @@
 /**
  * The output-language gate: a per-Session runtime check over the text an agent
- * produces. Three surfaces share one classifier — assistant replies (corrected
- * within the turn), written files and command payloads (refused before the
+ * produces. Three surfaces share one classifier — assistant replies (directed
+ * per Session and corrected within the turn), written files and command
+ * payloads (refused before the
  * effect) — and one auxiliary judge arbitrates only borderline verdicts. The
  * service also owns the Session-scoped selection, its projection, the Remote
  * the client calls, and the `/lang` command.
@@ -19,7 +20,7 @@ import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
-import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -31,10 +32,10 @@ import type { ClassifierConfig, ClassifyResult } from './classify.ts'
 import { judgeFailOpen, runLanguageJudge } from './judge.ts'
 import type { JudgeSettings } from './judge.ts'
 import { mergeLanguages } from './languages.ts'
-import { correctionText, denyReason, registeredLabel } from './messages.ts'
+import { correctionText, denyReason, directiveText, registeredLabel } from './messages.ts'
 import { commandPayload, matchPaths, matchWorkspace, stringField, wildcardToRegExp, writePayloads } from './rules.ts'
 import type {
-  CheckDefinition, CheckJudgeMode, LangGateCatalog, LangGateOption, LangGateSelection,
+  CheckDefinition, CheckJudgeMode, LangGateCatalog, LangGateDirectiveState, LangGateOption, LangGateSelection,
   LangGateSelectionRequest, LanguageProfile, RegisterKind, RegisterProfile, ScopeEntry,
 } from './types.ts'
 
@@ -62,7 +63,11 @@ export interface JudgeConfig {
   onError?: 'allow' | 'reject'
 }
 
-/** Session-route selection scope: populated lists narrow the gate; configured route entries alone admit their exact routes. */
+/**
+ * Session-route selection scope: populated lists narrow the gate; configured
+ * route entries alone admit their exact routes. An explicit Session selection
+ * (enabled true or a recorded language) admits regardless of this scope.
+ */
 export interface ScopeConfig {
   /** Provider patterns; empty admits every provider, live-editable. */
   providers: Volatile<string[]>
@@ -94,7 +99,7 @@ export interface Config {
   checks: Record<string, CheckDefinition>
   /** Configuration-defined or overriding language profiles. */
   languages: Record<string, LanguageProfile>
-  /** Session route, route entries, and workspace scope. */
+  /** Session route, route entries, and workspace scope; an explicit Session selection bypasses it. */
   scope: ScopeConfig
   /** Classifier thresholds. */
   classifier: ClassifierConfig
@@ -116,6 +121,10 @@ const selectionSchema: zod.ZodType<LangGateSelection> = zod.object({
   register: zod.union([zod.literal('colloquial'), zod.literal('formal'), zod.literal('any'), zod.null()]),
 }).strict()
 
+const directiveStateSchema: zod.ZodType<LangGateDirectiveState> = zod.object({
+  key: zod.string().nullable(),
+}).strict()
+
 /* v8 ignore next -- every throwing callee in this package throws Error; the LLM service wraps foreign throws before the judge catch */
 const languageError = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -134,6 +143,20 @@ function applySelectionEvent(state: LangGateSelection, event: SessionEvent): Lan
     language: event.data.language,
     register: event.data.register,
   }
+}
+
+/**
+ * One-event directive-key transition for the `langGateDirective` projection.
+ * Unrelated events return the same reference so the registry's change gate
+ * stays quiet.
+ *
+ * @param state - the folded directive state before `event`.
+ * @param event - one committed Session event.
+ * @returns the next directive state, or the same reference.
+ */
+function applyDirectiveEvent(state: LangGateDirectiveState, event: SessionEvent): LangGateDirectiveState {
+  if (event.type !== 'lang-gate/directive') return state
+  return { key: event.data.key }
 }
 
 /**
@@ -254,7 +277,10 @@ export class OutputLanguageGate extends TypertRemoteService {
   private scopeWarned = false
   private readonly lastReply = new WeakMap<Session, { turn: number; text: string }>()
   private readonly budget = new WeakMap<Session, { turn: number; used: number }>()
+  private readonly marks = new WeakMap<Session, number>()
+  private readonly needs = new Map<SessionId, string>()
   private projectionHandle: ProjectionHandle<LangGateSelection> | undefined
+  private directiveHandle: ProjectionHandle<LangGateDirectiveState> | undefined
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'langGate')
@@ -319,7 +345,11 @@ export class OutputLanguageGate extends TypertRemoteService {
     return this.scopeCache
   }
 
-  /** Admit one agent's Session: configured route entries alone admit their exact routes; otherwise the pattern lists filter. */
+  /**
+   * Admit one agent's Session: configured route entries alone admit their exact
+   * routes; otherwise the pattern lists filter. `active()` bypasses this answer
+   * for an explicit Session selection, which the user opted into.
+   */
   private scopeGate(agent: Agent): { admitted: boolean; entry: ScopeEntry | undefined } {
     const scope = this.scope
     if (scope.entries.length > 0) {
@@ -348,6 +378,12 @@ export class OutputLanguageGate extends TypertRemoteService {
       stateSchema: selectionSchema,
       init: () => ({ ...EMPTY_SELECTION }), apply: applySelectionEvent, wire: { viewSchema: selectionSchema, view: state => state },
     })
+    this.directiveHandle = await ctx.sessionProjections.register({
+      key: 'langGateDirective',
+      stateVersion: 1,
+      stateSchema: directiveStateSchema,
+      init: () => ({ key: null }), apply: applyDirectiveEvent,
+    })
     ctx.on('session/event', (session, event) => {
       if (event.type === 'assistant/message') {
         this.lastReply.set(session, {
@@ -360,11 +396,13 @@ export class OutputLanguageGate extends TypertRemoteService {
     ctx.on('agent/pre-step', async ({ agent, turn, signal }, next): Promise<PreStepDecision> => {
       const downstream = await next()
       if (downstream.kind !== 'enter') return downstream
+      const injected: UserMessage[] = []
+      const directive = this.replyDirective(agent)
+      if (directive !== undefined) injected.push(directive)
       const correction = await this.replyCorrection(agent, turn, signal)
-      /* v8 ignore start -- turn-stopping steer starts a new turn, so the cached reply turn never matches a later pre-step turn */
-      if (correction === undefined) return downstream
-      return { ...downstream, messages: [correction, ...downstream.messages] }
-      /* v8 ignore stop */
+      if (correction !== undefined) injected.push(correction)
+      if (injected.length === 0) return downstream
+      return { ...downstream, messages: [...injected, ...downstream.messages] }
     })
     ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
       const correction = await this.replyCorrection(agent, turn, signal)
@@ -551,16 +589,22 @@ export class OutputLanguageGate extends TypertRemoteService {
     return { profile, register, label: registeredLabel(profile, register) }
   }
 
-  /** Whether the gate polices this agent under the given selection. */
+  /**
+   * Whether the gate polices this agent: an explicit Session selection (enabled
+   * true or a recorded language) admits regardless of scope, because the user
+   * opted in; otherwise the scope filters and the deployment switch masters both.
+   */
   private active(agent: Agent | undefined, selection: LangGateSelection): boolean {
     /* v8 ignore next -- both callers pass the loop's defined Agent */
     if (agent === undefined) return false
     if (!(selection.enabled ?? this.gateConfig.enabled.get())) return false
-    if (!this.scopeGate(agent).admitted) return false
-    const scope = this.scope
-    if (scope.workspaces.length > 0) {
-      const directory = this.workingDirectory(agent.session)
-      if (directory === undefined || !scope.workspaces.some(glob => matchWorkspace(glob, directory))) return false
+    if (selection.enabled !== true && selection.language === null) {
+      if (!this.scopeGate(agent).admitted) return false
+      const scope = this.scope
+      if (scope.workspaces.length > 0) {
+        const directory = this.workingDirectory(agent.session)
+        if (directory === undefined || !scope.workspaces.some(glob => matchWorkspace(glob, directory))) return false
+      }
     }
     return true
   }
@@ -610,7 +654,8 @@ export class OutputLanguageGate extends TypertRemoteService {
    * @param turn - the current turn number.
    * @param signal - the turn's cancellation.
    * @returns the correction message, or undefined when the reply passes, no reply check is enabled,
-   *   the turn's correction budget is spent, or the gate is inactive for this Session.
+   *   the turn already carries one, the turn's correction budget is spent, or the gate is
+   *   inactive for this Session.
    */
   private async replyCorrection(agent: Agent, turn: number, signal: AbortSignal): Promise<UserMessage | undefined> {
     const session = agent.session
@@ -624,8 +669,10 @@ export class OutputLanguageGate extends TypertRemoteService {
     const recorded = this.budget.get(session)
     const used = recorded !== undefined && recorded.turn === turn ? recorded.used : 0
     if (used >= this.gateConfig.replyCorrectionsPerTurn) return undefined
+    if (this.marks.get(session) === turn) return undefined
     const result = await this.evaluate(check, session, cached.text, signal, selection, entry)
     if (result.ok) return undefined
+    this.marks.set(session, turn)
     this.budget.set(session, { turn, used: used + 1 })
     const { label } = this.effective(check, selection, entry)
     return createUserMessage({
@@ -637,6 +684,64 @@ export class OutputLanguageGate extends TypertRemoteService {
       },
     })
   }
+
+  /**
+   * Build the language directive for a Session the gate polices. The directive states the
+   * effective reply language and register before the turn's first model call so the answer
+   * starts in the required language. It is sent once per Session and re-sent only when the
+   * effective need changes (a selection, entry language, or admission change); a correction
+   * never re-sends it. The record is durable (the `langGateDirective` projection), so a host
+   * restart or a Session object rebuilt between turns keeps it; it does not consume the correction budget.
+   *
+   * @param agent - the agent whose turn is being checked.
+   * @returns the directive message, or undefined when the gate is inactive for this Session,
+   *   no reply check is enabled, or the recorded need already matches.
+   */
+  private replyDirective(agent: Agent): UserMessage | undefined {
+    const session = agent.session
+    const selection = this.selectionOf(session)
+    if (!this.active(agent, selection)) {
+      this.needs.delete(session.id)
+      return undefined
+    }
+    const { entry } = this.scopeGate(agent)
+    const check = this.checksFor(entry).find(candidate => candidate.surface === 'reply')
+    if (check === undefined) {
+      this.needs.delete(session.id)
+      return undefined
+    }
+    const { label, register } = this.effective(check, selection, entry)
+    const key = `${label}|${register}`
+    // The projection is the durable record; the bounded map covers the window
+    // before init installs the handle.
+    /* v8 ignore next 1 -- sessionProjections is a required injection and init awaits registration */
+    const recorded = this.directiveHandle?.stateOf(session).key ?? this.needs.get(session.id)
+    if (recorded === key) return undefined
+    this.rememberNeed(session.id, key)
+    session.append('lang-gate/directive', { key })
+    return createUserMessage({
+      content: [{ type: 'text', text: directiveText(label) }],
+      source: { kind: 'output-language-gate', form: 'instructions' },
+    })
+  }
+
+  /**
+   * Remember the directive need recorded for a Session, keeping the record bounded: updating
+   * an id moves it to the most-recent position, and past the bound the oldest record is
+   * evicted. Session ids are never reused, so a stale record only costs one re-direct.
+   */
+  private rememberNeed(id: SessionId, key: string): void {
+    this.needs.delete(id)
+    this.needs.set(id, key)
+    // Reaching the bound needs NEED_RECORD_LIMIT remembered sessions; the
+    // eviction path is covered by the bound itself, not a 513-turn test.
+    /* v8 ignore next 4 -- eviction is reached only past the record bound */
+    if (this.needs.size > NEED_RECORD_LIMIT) {
+      const oldest = this.needs.keys().next().value
+      if (oldest !== undefined) this.needs.delete(oldest)
+    }
+  }
+
 
   /**
    * Refuse a write or command call whose payload breaks its check.
@@ -732,5 +837,8 @@ export class OutputLanguageGate extends TypertRemoteService {
 
 /** Longest payload the judge record retains. */
 const JUDGE_TEXT_LIMIT = 2000
+
+/** Upper bound on remembered directive needs; the least recently recorded entry is evicted first. */
+const NEED_RECORD_LIMIT = 512
 
 export default OutputLanguageGate

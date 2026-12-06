@@ -48,7 +48,12 @@ function idle(ctx: Context, agent: Agent): Promise<void> {
 
 function correctionsOf(agent: Agent): string[] {
   return agent.session.snapshotEvents()
-    .filter((event): event is SessionEvent<'user/message'> => event.type === 'user/message' && event.data.source.kind === 'output-language-gate')
+    .filter(
+      (event): event is SessionEvent<'user/message'> =>
+        event.type === 'user/message' &&
+        event.data.source.kind === 'output-language-gate' &&
+        event.data.source.form === 'notice',
+    )
     .map(event => event.data.content.map(block => block.type === 'text' ? block.text : '').join(''))
 }
 
@@ -230,7 +235,9 @@ describe('scope gating', () => {
     const agent = await ctx.agentLoop.create(brandString<SessionId>('scope-' + Math.random().toString(36).slice(2)), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
     await idle(ctx, agent)
-    return agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'output-language-gate').length
+    return agent.session.snapshotEvents()
+      .filter(event => event.type === 'user/message' && event.data.source.kind === 'output-language-gate' && event.data.source.form === 'notice')
+      .length
   }
 
   it('polices only the configured provider, model, and workspace routes', async () => {
