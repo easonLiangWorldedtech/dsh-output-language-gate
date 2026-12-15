@@ -109,13 +109,13 @@ Each Session begins with one short directive UserMessage stating the required la
 ##### Directive template
 
 ```markdown
-Reply in <label>. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).
+Reply in <label>. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.
 ```
 
 ##### Correction template
 
 ```markdown
-Your previous message to the user was not written in the required language: <label> (measured: <detail>). Rewrite the complete answer in <label>. Keep code, identifiers, file paths, commands, and quoted output exactly as they are. Do not mention this correction.
+Your previous message to the user was not written in the required language: <label> (measured: <detail>). Rewrite the complete answer in <label>. Keep code, identifiers, file paths, commands, and quoted output exactly as they are. Think and reason in English; only the answer to the user follows the required language. Do not mention this correction.
 ```
 
 ##### Denial reason template

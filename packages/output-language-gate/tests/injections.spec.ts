@@ -95,10 +95,10 @@ function registerWrite(ctx: Context): void {
   )
 }
 
-const DIRECTIVE = 'Reply in 繁體中文（香港）口語. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).'
+const DIRECTIVE = 'Reply in 繁體中文（香港）口語. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.'
 const ZH_HK_LABEL = DIRECTIVE.slice('Reply in '.length, DIRECTIVE.indexOf('. Code,'))
-const ZH_HK_KEY = `${ZH_HK_LABEL}|colloquial`
-const EN_DIRECTIVE = 'Reply in English. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).'
+const ZH_HK_KEY = `${ZH_HK_LABEL}|colloquial|${DIRECTIVE}`
+const EN_DIRECTIVE = 'Reply in English. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.'
 
 describe('reply injections', () => {
   it('directs the language once per Session and corrects at most once per turn', async () => {
@@ -271,7 +271,7 @@ describe('reply injections', () => {
     const keys = agent.session.snapshotEvents()
       .filter(event => event.type === 'lang-gate/directive')
       .map(event => event.data.key)
-    expect(keys).toEqual([ZH_HK_KEY, 'English|any'])
+    expect(keys).toEqual([ZH_HK_KEY, `English|any|${EN_DIRECTIVE}`])
   })
 
   it('directs once and records the key for a Session whose log carries no record', async () => {

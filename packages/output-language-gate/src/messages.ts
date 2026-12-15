@@ -29,7 +29,8 @@ export function registeredLabel(profile: LanguageProfile, register: RegisterKind
  */
 export function directiveText(label: string): string {
   return `Reply in ${label}. Code, identifiers, paths, commands, and quoted output stay as-is. `
-    + 'Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).'
+    + 'Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). '
+    + 'Think and reason in English; only the answer to the user follows the required language.'
 }
 
 /**
@@ -44,6 +45,7 @@ export function correctionText(checkId: string, label: string, result: ClassifyR
   return 'Your previous message to the user was not written in the required language: '
     + `${label} (measured: ${result.detail}). `
     + `Rewrite the complete answer in ${label}. `
+    + 'Think and reason in English; only the answer to the user follows the required language. '
     + 'Keep code, identifiers, file paths, commands, and quoted output exactly as they are. '
     + 'Do not mention this correction.'
 }

@@ -711,7 +711,7 @@ export class OutputLanguageGate extends TypertRemoteService {
       return undefined
     }
     const { label, register } = this.effective(check, selection, entry)
-    const key = `${label}|${register}`
+    const key = `${label}|${register}|${directiveText(label)}`
     // The projection is the durable record; the bounded map covers the window
     // before init installs the handle.
     /* v8 ignore next 1 -- sessionProjections is a required injection and init awaits registration */
