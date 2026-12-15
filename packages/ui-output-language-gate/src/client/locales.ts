@@ -319,7 +319,7 @@ export const pt = {
   'checks.empty': 'Nenhuma verificação disponível',
 } satisfies Record<LanguageGateSettingsKey, string>
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Composer chip copy. */
     'language.gate': LanguageGateSettingsKey

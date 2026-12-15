@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the renderer's Context merge (ctx.slots) and the slot declarations.
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { LangGateCatalogDirectory } from './catalog.ts'
 import type { LangGateSelectionWrite } from './contract.ts'
 import { LanguageChip } from './LanguageChip.tsx'

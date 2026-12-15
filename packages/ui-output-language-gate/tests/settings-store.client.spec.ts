@@ -109,7 +109,7 @@ function bench(
     options.modelCatalog ?? (() => Promise.resolve(ok(MODELS))),
   )
   const ctx = {
-    remote: { settings: { describe, mutate }, session: { modelCatalog } },
+    remote: { settings: { describe, mutate }, models: { catalog: modelCatalog } },
   } as never
   const mirror = new SettingsDescribeMirror(ctx)
   const controller = new LanguageGateSettingsController(

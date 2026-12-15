@@ -4,6 +4,8 @@ DeepSeek Harness 的執行時輸出語言檢查（output language gate）。它�
 
 存在的原因：本地大模型即使 persona 寫明 zh-HK，都可能靜靜地改用英文答；只靠 prompt 唔可能好似 runtime 檢查咁強制。
 
+對 DeepSeek Harness `0.3.0-rc.2` 建置並驗證（Cordis `4.2.0`、Schemastery `3.20.0`）；兩個 package manifest 的 peer 依賴寫明對應的已發佈版本。
+
 ## 功能
 
 | 面        | 行為                                                                                                           |

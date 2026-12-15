@@ -36,10 +36,16 @@
       "path": "../ui-slots"
     },
     {
+      "path": "../ui-theme/tsconfig.client.json"
+    },
+    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
       "path": "../../api/session-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../../api/settings-controller"
     },
     {
       "path": "../ui-settings/tsconfig.client.json"

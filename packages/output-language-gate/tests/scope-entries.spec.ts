@@ -13,6 +13,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { createVolatile, updateVolatile } from '@deepseek-ai/cosmokit'
 import {
+  createLiveSession,
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
   provideWorkingDirectoryFixture,
@@ -332,7 +333,8 @@ describe('route entries', () => {
       language: 'zh-hk',
       register: 'colloquial',
     })
-    const ghost = ctx.sessions.create(brandString<SessionId>('entry-ghost'), {
+    const ghost = await createLiveSession(ctx, {
+      id: brandString<SessionId>('entry-ghost'),
       meta: {},
     })
     expect(ctx.langGate.resolve(ghost)).toEqual({

@@ -14,7 +14,9 @@ import {
   contextMenuHook,
   makeTranslate,
 } from '@deepseek-ai/dsh-client-test-runtime'
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
+import { createDocumentPortal } from '@deepseek-ai/dsh-client-ui-renderer/src/client/document-portal.tsx'
 import type { LangGateOption, ScopeEntry } from '../src/client/contract.ts'
 import type { LanguageGateSettingsState } from '../src/client/settings-store.ts'
 import { entryKey } from '../src/client/settings-store.ts'
@@ -88,6 +90,9 @@ const usePanelInfo: GlobalStandardProps['usePanelInfo'] = selector =>
   selector({ activePanelId: null })
 const useSessionStatus: GlobalStandardProps['useSessionStatus'] = selector =>
   selector(new Map())
+/** The renderer's portal into this test document, as a mounted Slot receives it. */
+const Portal = createDocumentPortal(document)
+const useTheme: GlobalStandardProps['useTheme'] = selector => selector({} as ThemeSnapshot)
 const kit = {
   useSessions: unused as never,
   useWorkspaces: unused as never,
@@ -96,6 +101,11 @@ const kit = {
   usePanelInfo,
   useResource,
   useContextMenu: contextMenuHook(),
+  useDocumentPortal: () => Portal,
+  useDocumentViewport: () => ({ width: 0, height: 0 }),
+  useTheme,
+  useMediaQuery: () => false,
+  useMobile: () => false,
   ...allowAllAccess,
 }
 
@@ -112,7 +122,7 @@ function setup(overrides: Partial<LanguageGateSettingsState> = {}) {
     toggleEntryCheck: vi.fn(() => Promise.resolve()),
     setWorkspaces: vi.fn(() => Promise.resolve()),
   }
-  const props: LanguageGateSectionProps = {
+  const props = {
     ...kit,
     close: () => {},
     useLanguageGate: bindSnapshotSelector(store),

@@ -209,7 +209,7 @@ describe('reply injections', () => {
   it('keeps the directive record when the Session object is rebuilt under the same id', async () => {
     const { ctx } = await harness([textResponse(CHINESE), textResponse(CHINESE)])
     const sessionId = brandString<SessionId>('rehydrate-1')
-    const first = await ctx.agentLoop.createAgent(ctx, {
+    const first = await ctx.agents.create({
       sessionId,
       agentOptions: { provider: 'mock', model: 'mock' },
     })
@@ -217,7 +217,7 @@ describe('reply injections', () => {
     await waitForIdle(ctx, first.agent)
     expect(gateMessages(first.agent).directives).toEqual([DIRECTIVE])
     await first.dispose()
-    const second = await ctx.agentLoop.createAgent(ctx, {
+    const second = await ctx.agents.create({
       sessionId,
       agentOptions: { provider: 'mock', model: 'mock' },
     })
@@ -229,7 +229,7 @@ describe('reply injections', () => {
   it('re-directs with the new language when a rebuilt Session changes its selection', async () => {
     const { ctx } = await harness([textResponse(CHINESE), textResponse(ENGLISH)])
     const sessionId = brandString<SessionId>('rehydrate-2')
-    const first = await ctx.agentLoop.createAgent(ctx, {
+    const first = await ctx.agents.create({
       sessionId,
       agentOptions: { provider: 'mock', model: 'mock' },
     })
@@ -237,7 +237,7 @@ describe('reply injections', () => {
     await waitForIdle(ctx, first.agent)
     expect(gateMessages(first.agent).directives).toEqual([DIRECTIVE])
     await first.dispose()
-    const second = await ctx.agentLoop.createAgent(ctx, {
+    const second = await ctx.agents.create({
       sessionId,
       agentOptions: { provider: 'mock', model: 'mock' },
     })

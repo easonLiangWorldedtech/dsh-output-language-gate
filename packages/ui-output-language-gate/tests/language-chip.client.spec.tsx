@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { allowAllAccess, bindSnapshotSelector, contextMenuHook, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { createDocumentPortal } from '@deepseek-ai/dsh-client-ui-renderer/src/client/document-portal.tsx'
+import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { LangGateCatalog, LangGateSelection, LangGateSelectionWrite } from '../src/client/contract.ts'
 import type { LangGateCatalogState } from '../src/client/catalog.ts'
@@ -32,6 +34,9 @@ const unused = (): never => { throw new Error('unused') }
 const useResource = (() => ({ status: 'none' as const, value: undefined, failure: undefined, reload: () => {} })) as GlobalStandardProps['useResource']
 const usePanelInfo: GlobalStandardProps['usePanelInfo'] = selector => selector({ activePanelId: null })
 const useSessionStatus: LanguageChipProps['useSessionStatus'] = selector => selector(new Map())
+/** The renderer's portal into this test document, as a mounted Slot receives it. */
+const Portal = createDocumentPortal(document)
+const useTheme: GlobalStandardProps['useTheme'] = selector => selector({} as ThemeSnapshot)
 const kit = {
   useSession: unused as never,
   useConversation: unused as never,
@@ -44,6 +49,11 @@ const kit = {
   useSessionRetainInfo: () => undefined,
   useSessionStatus, usePanelInfo, useResource,
   useContextMenu: contextMenuHook(),
+  useDocumentPortal: () => Portal,
+  useDocumentViewport: () => ({ width: 0, height: 0 }),
+  useTheme,
+  useMediaQuery: () => false,
+  useMobile: () => false,
   ...allowAllAccess,
 }
 
@@ -59,7 +69,7 @@ function setup(options: {
     value: options.catalog === undefined ? CATALOG : options.catalog,
   })
   const select = vi.fn(options.select ?? (() => Promise.resolve()))
-  const props: LanguageChipProps = {
+  const props = {
     ...kit,
     sessionId: sid('session-1'),
     useProjection: (key: string) => (key === 'langGate' ? selection.getSnapshot().value : undefined),

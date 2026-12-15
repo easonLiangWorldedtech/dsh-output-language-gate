@@ -10,10 +10,10 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {
-  ModelProviderGroup,
   SettingsNamespaceView,
   SettingsPathOpView,
 } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   createSnapshotStore,
   type SnapshotStore,
@@ -534,7 +534,7 @@ export class LanguageGateSettingsController {
     error: string | null
   }> {
     try {
-      const response = await this.ctx.remote.session.modelCatalog()
+      const response = await this.ctx.remote.models.catalog()
       if (!response.ok)
         return {
           groups: [],

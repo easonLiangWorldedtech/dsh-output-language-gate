@@ -89,7 +89,7 @@ it('boots through the Loader and gates model-visible output', async () => {
     .map(event => event.data.content.map(block => (block.type === 'text' ? block.text : '')).join(''))
   expect(corrections.length).toBeGreaterThan(0)
   expect(JSON.stringify(corrections)).toContain('not written in the required language')
-  expect(ctx.sessionProjections.snapshot(agent.session).values.langGate).toBeDefined()
+  expect(ctx.sessionProjections.getProjections(agent.session, ['langGate']).values.langGate).toBeDefined()
   const listed = await ctx.commands.execute(agent, '/lang', [], new AbortController().signal)
   expect(listed?.result).toMatchObject({ kind: 'success' })
 })
@@ -135,7 +135,8 @@ it('polices a parented native execution through the executor', async () => {
   const parent = Symbol('ptc-dispatch') as ToolExecutionToken
   const signal = new AbortController().signal
   const denied = await executeToolFixture(ctx, {
-    callId: brandString<ToolCallId>('parented-gh'), name: 'pwsh', agent, parent, signal,
+    callId: brandString<ToolCallId>('parented-gh'), name: 'pwsh', agent,
+    parent: { token: parent, host: undefined }, signal,
     arguments: { command: `gh pr create --body "${GH_BODY_ZH}"` },
   })
   expect(denied.isError).toBe(true)
@@ -143,7 +144,8 @@ it('polices a parented native execution through the executor', async () => {
   expect(denied.error?.info).toMatchObject({ name: 'LANG_GATE', code: 'LANG_GATE_REJECTED' })
   expect(executed).toHaveLength(0)
   const allowed = await executeToolFixture(ctx, {
-    callId: brandString<ToolCallId>('parented-gh-ok'), name: 'pwsh', agent, parent, signal,
+    callId: brandString<ToolCallId>('parented-gh-ok'), name: 'pwsh', agent,
+    parent: { token: parent, host: undefined }, signal,
     arguments: { command: `gh pr create --body "${GH_BODY_EN}"` },
   })
   expect(allowed.isError).toBe(false)

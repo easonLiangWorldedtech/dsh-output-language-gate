@@ -4,22 +4,31 @@
  * topic. Current-Session switches remain on the composer chip.
  */
 
-import { useEffect, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type ChangeEvent,
+  type Dispatch,
+  type KeyboardEvent,
+  type SetStateAction,
+} from 'react'
 import clsx from 'clsx'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type {
   InjectFace,
   PropsLocale,
   PropsRuntime,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   Checkbox,
   IconChevronDownOutlineRegular,
   Input,
   Menu,
   Switch,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { LangGateOption, ScopeEntry } from './contract.ts'
 import {
   customSelectionOf,
@@ -33,6 +42,9 @@ import css from './LanguageGateSection.module.css'
 
 /** Bound locale lookup the section and its helpers call. */
 type SectionTranslate = PropsLocale<'settings.languageGate'>['t']
+
+/** Writer that opens or closes the section's one open menu. */
+type OpenMenuWriter = Dispatch<SetStateAction<string | null>>
 
 /** Registration-side business face for the section's writers. */
 export interface LanguageGateSectionInjected {
@@ -68,7 +80,10 @@ export type LanguageGateSectionProps = PropsRuntime<'settings.section'> &
  * @param props.description - the card's localized description line, when the card has one.
  * @returns the heading block.
  */
-function CardHead({ title, description }: {
+function CardHead({
+  title,
+  description,
+}: {
   title: string
   description?: string
 }) {
@@ -129,18 +144,23 @@ function EntryLanguagePicker({
     (entry.language === undefined
       ? t('scope.inheritLanguage')
       : `${entry.language} ${registerLabel(entry.register ?? 'any', t)}`)
+  const closePicker = useCallback((): void => {
+    onToggle()
+  }, [onToggle])
+  const choosePair = useCallback(
+    (id: string): void => {
+      onToggle()
+      onSelect(id === INHERIT_CHOICE ? null : id)
+    },
+    [onToggle, onSelect],
+  )
   return (
     <Menu
       open={open}
-      onClose={() => {
-        onToggle()
-      }}
+      onClose={closePicker}
       items={items}
       selectedId={selectedId}
-      onSelect={(id) => {
-        onToggle()
-        onSelect(id === INHERIT_CHOICE ? null : id)
-      }}
+      onSelect={choosePair}
       align="start"
       portal
       anchor={
@@ -161,7 +181,157 @@ function EntryLanguagePicker({
   )
 }
 
-/** One workspace-pattern field holding a comma-or-space separated draft. */
+/**
+ * One check id inside an entry's enabled list.
+ * @param props.checked - whether the entry enables this check.
+ * @param props.disabled - whether the control refuses changes.
+ * @param props.id - the check id, shown verbatim.
+ * @param props.onToggle - writes the toggle for the owning entry.
+ * @returns the labeled checkbox.
+ */
+function CheckOption({
+  checked,
+  disabled,
+  id,
+  onToggle,
+}: {
+  checked: boolean
+  disabled: boolean
+  id: string
+  onToggle: (id: string) => void
+}) {
+  const toggle = useCallback((): void => {
+    onToggle(id)
+  }, [onToggle, id])
+  return (
+    <Checkbox
+      checked={checked}
+      onChange={toggle}
+      label={id}
+      disabled={disabled}
+    />
+  )
+}
+
+/**
+ * One model's check-scope row: the scope checkbox and, for a checked model,
+ * its entry's language pair and enabled checks. Its callbacks stay stable so
+ * one model's write cannot re-render another model's row.
+ * @param props.provider - the provider route id of the model.
+ * @param props.model - the model shown in its provider group.
+ * @param props.entry - the stored scope entry; undefined keeps the model out of scope.
+ * @param props.options - every advertised language pair.
+ * @param props.availableChecks - every check id the Host catalog advertises.
+ * @param props.disabled - whether the controls refuse changes.
+ * @param props.open - whether this entry's language menu is open.
+ * @param props.setOpenMenu - open or close the section's one open menu.
+ * @param props.toggleModel - add or remove this model's scope entry.
+ * @param props.setEntryLanguage - set this entry's language pair.
+ * @param props.toggleEntryCheck - toggle one check id in this entry.
+ * @param props.t - bound locale lookup.
+ * @returns the model row.
+ */
+function ModelBlock({
+  provider,
+  model,
+  entry,
+  options,
+  availableChecks,
+  disabled,
+  open,
+  setOpenMenu,
+  toggleModel,
+  setEntryLanguage,
+  toggleEntryCheck,
+  t,
+}: {
+  provider: string
+  model: ModelCatalogModel
+  entry: ScopeEntry | undefined
+  options: readonly LangGateOption[]
+  availableChecks: readonly string[]
+  disabled: boolean
+  open: boolean
+  setOpenMenu: OpenMenuWriter
+  toggleModel: (provider: string, model: string) => Promise<void>
+  setEntryLanguage: (key: string, pairId: string | null) => Promise<void>
+  toggleEntryCheck: (key: string, id: string) => Promise<void>
+  t: SectionTranslate
+}) {
+  const key = entryKey(provider, model.id)
+  const checkScope = useCallback((): void => {
+    void toggleModel(provider, model.id)
+  }, [toggleModel, provider, model.id])
+  const togglePicker = useCallback((): void => {
+    setOpenMenu(value => (value === key ? null : key))
+  }, [setOpenMenu, key])
+  const chooseLanguage = useCallback(
+    (pairId: string | null): void => {
+      void setEntryLanguage(key, pairId)
+    },
+    [setEntryLanguage, key],
+  )
+  const toggleCheck = useCallback(
+    (id: string): void => {
+      void toggleEntryCheck(key, id)
+    },
+    [toggleEntryCheck, key],
+  )
+  return (
+    <div className={css.modelBlock}>
+      <Checkbox
+        className={css.modelCheckbox}
+        checked={entry !== undefined}
+        onChange={checkScope}
+        label={model.name}
+        disabled={disabled}
+      />
+      {entry !== undefined && (
+        <div className={css.details}>
+          <div className={css.detailRow}>
+            <span className={css.detailLabel}>{t('scope.entryLanguage')}</span>
+            <EntryLanguagePicker
+              entry={entry}
+              options={options}
+              disabled={disabled}
+              open={open}
+              onToggle={togglePicker}
+              onSelect={chooseLanguage}
+              t={t}
+            />
+          </div>
+          <div className={css.checks}>
+            <div className={css.checksTitle}>{t('checks.title')}</div>
+            {availableChecks.length === 0 ? (
+              <div className={css.hint}>{t('checks.empty')}</div>
+            ) : (
+              <div className={css.checksList}>
+                {availableChecks.map(id => (
+                  <CheckOption
+                    key={id}
+                    checked={entry.enable?.includes(id) === true}
+                    disabled={disabled}
+                    id={id}
+                    onToggle={toggleCheck}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * One workspace-pattern field holding a comma-or-space separated draft.
+ * @param props.placeholder - the field's localized placeholder.
+ * @param props.value - the stored directory globs.
+ * @param props.disabled - whether the field refuses edits.
+ * @param props.onCommit - the parsed globs the user committed.
+ * @returns the field control.
+ */
 function WorkspacesField({
   placeholder,
   value,
@@ -182,27 +352,35 @@ function WorkspacesField({
     setLastSerialized(serialized)
     setDraft(serialized)
   }
-  const commit = (): void => {
+  const commit = useCallback((): void => {
     const parsed = parsePatterns(draft)
     setDraft(parsed.join(', '))
     onCommit(parsed)
-  }
+  }, [draft, onCommit])
+  const changeDraft = useCallback(
+    (event: ChangeEvent<HTMLInputElement>): void => {
+      setDraft(event.target.value)
+    },
+    [],
+  )
+  const pressKey = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>): void => {
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        commit()
+      }
+    },
+    [commit],
+  )
   return (
     <Input
       className={css.fieldControl as string}
       value={draft}
       placeholder={placeholder}
       disabled={disabled}
-      onChange={(event) => {
-        setDraft(event.target.value)
-      }}
+      onChange={changeDraft}
       onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault()
-          commit()
-        }
-      }}
+      onKeyDown={pressKey}
     />
   )
 }
@@ -230,6 +408,33 @@ export function LanguageGateSection({
   useEffect(() => {
     void load()
   }, [load])
+
+  const toggleEnabled = useCallback(
+    (next: boolean): void => {
+      void setEnabled(next)
+    },
+    [setEnabled],
+  )
+  const toggleDefaultMenu = useCallback((): void => {
+    setOpenMenu(value => (value === 'default' ? null : 'default'))
+  }, [])
+  const closeDefaultMenu = useCallback((): void => {
+    setOpenMenu(null)
+  }, [])
+  const chooseDefault = useCallback(
+    (id: string): void => {
+      setOpenMenu(null)
+      if (id === state.selectionId) return
+      void selectDefault(id)
+    },
+    [selectDefault, state.selectionId],
+  )
+  const commitWorkspaces = useCallback(
+    (values: string[]): void => {
+      void setWorkspaces(values)
+    },
+    [setWorkspaces],
+  )
 
   if (state.status === 'unavailable') return null
   const busy = state.status === 'loading' || state.status === 'saving'
@@ -282,9 +487,7 @@ export function LanguageGateSection({
             <span className={css.rowTitle}>{t('enabled')}</span>
             <Switch
               checked={state.enabled}
-              onChange={(next) => {
-                void setEnabled(next)
-              }}
+              onChange={toggleEnabled}
               label={t('enabled')}
               disabled={disabled}
             />
@@ -293,16 +496,10 @@ export function LanguageGateSection({
             <span className={css.rowTitle}>{t('language')}</span>
             <Menu
               open={openMenu === 'default'}
-              onClose={() => {
-                setOpenMenu(null)
-              }}
+              onClose={closeDefaultMenu}
               items={defaultItems}
               selectedId={state.selectionId}
-              onSelect={(id) => {
-                setOpenMenu(null)
-                if (id === state.selectionId) return
-                void selectDefault(id)
-              }}
+              onSelect={chooseDefault}
               align="end"
               portal
               anchor={
@@ -313,11 +510,7 @@ export function LanguageGateSection({
                   aria-haspopup="menu"
                   aria-expanded={openMenu === 'default'}
                   disabled={disabled || state.options.length === 0}
-                  onClick={() => {
-                    setOpenMenu(value =>
-                      value === 'default' ? null : 'default',
-                    )
-                  }}
+                  onClick={toggleDefaultMenu}
                 >
                   {selectionLabel}
                   <IconChevronDownOutlineRegular className={css.chevron} />
@@ -356,69 +549,26 @@ export function LanguageGateSection({
             <div key={group.id} className={css.group}>
               <div className={css.groupName}>{group.name}</div>
               <div className={css.models}>
-                {group.models.map((model) => {
-                  const key = entryKey(group.id, model.id)
-                  const entry = state.entries.find(
-                    row => row.provider === group.id && row.model === model.id,
-                  )
-                  return (
-                    <div key={key} className={css.modelBlock}>
-                      <Checkbox
-                        className={css.modelCheckbox}
-                        checked={entry !== undefined}
-                        onChange={() => {
-                          void toggleModel(group.id, model.id)
-                        }}
-                        label={model.name}
-                        disabled={disabled}
-                      />
-                      {entry !== undefined && (
-                        <div className={css.details}>
-                          <div className={css.detailRow}>
-                            <span className={css.detailLabel}>
-                              {t('scope.entryLanguage')}
-                            </span>
-                            <EntryLanguagePicker
-                              entry={entry}
-                              options={state.options}
-                              disabled={disabled}
-                              open={openMenu === key}
-                              onToggle={() => {
-                                setOpenMenu(value => (value === key ? null : key))
-                              }}
-                              onSelect={(pairId) => {
-                                void setEntryLanguage(key, pairId)
-                              }}
-                              t={t}
-                            />
-                          </div>
-                          <div className={css.checks}>
-                            <div className={css.checksTitle}>
-                              {t('checks.title')}
-                            </div>
-                            {state.availableChecks.length === 0 ? (
-                              <div className={css.hint}>{t('checks.empty')}</div>
-                            ) : (
-                              <div className={css.checksList}>
-                                {state.availableChecks.map(id => (
-                                  <Checkbox
-                                    key={id}
-                                    checked={entry.enable?.includes(id) === true}
-                                    onChange={() => {
-                                      void toggleEntryCheck(key, id)
-                                    }}
-                                    label={id}
-                                    disabled={disabled}
-                                  />
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+                {group.models.map(model => (
+                  <ModelBlock
+                    key={entryKey(group.id, model.id)}
+                    provider={group.id}
+                    model={model}
+                    entry={state.entries.find(
+                      row =>
+                        row.provider === group.id && row.model === model.id,
+                    )}
+                    options={state.options}
+                    availableChecks={state.availableChecks}
+                    disabled={disabled}
+                    open={openMenu === entryKey(group.id, model.id)}
+                    setOpenMenu={setOpenMenu}
+                    toggleModel={toggleModel}
+                    setEntryLanguage={setEntryLanguage}
+                    toggleEntryCheck={toggleEntryCheck}
+                    t={t}
+                  />
+                ))}
               </div>
             </div>
           ))}
@@ -436,9 +586,7 @@ export function LanguageGateSection({
             placeholder={t('scope.workspacesPlaceholder')}
             value={state.workspaces}
             disabled={disabled}
-            onCommit={(values) => {
-              void setWorkspaces(values)
-            }}
+            onCommit={commitWorkspaces}
           />
         </label>
       </section>

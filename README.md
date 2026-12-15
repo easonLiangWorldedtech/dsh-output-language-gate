@@ -4,6 +4,8 @@ A runtime output-language gate for [DeepSeek Harness](https://github.com/deepsee
 
 It exists because a capable local model can silently answer in the wrong language even when the persona says zh-HK, and a prompt alone cannot enforce the way a runtime check can.
 
+Built and verified against DeepSeek Harness `0.3.0-rc.2` (Cordis `4.2.0`, Schemastery `3.20.0`); the peer dependencies in each package manifest name the matching published versions.
+
 ## What it does
 
 | Surface   | Behaviour                                                                                                                                                        |
