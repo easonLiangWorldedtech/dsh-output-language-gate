@@ -107,6 +107,12 @@ export interface RegisterProfile {
 export interface LanguageProfile {
   /** Display label used in corrective text and refusal reasons. */
   label: string
+  /**
+   * Label of the primary language when a component share bound makes one script
+   * dominant; directive, correction, refusal, and system-section texts then name
+   * it so the tolerated scripts cannot be read as full alternatives.
+   */
+  primaryLabel?: string
   /** Allowed scripts with their share bounds. */
   components: readonly LanguageComponent[]
   /** Reject characters that exist only in the Simplified form. */

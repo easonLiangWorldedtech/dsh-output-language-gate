@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-output-language-gate",
   "description": "Output-language gate surfaces: a composer chip that switches the current session's checked language and register, plus a General-settings section for the deployment defaults, the per-model check scope, and the workspace patterns",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publishConfig": {
     "access": "public"
   },

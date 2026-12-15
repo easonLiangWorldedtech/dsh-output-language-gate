@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { JUDGE_SYSTEM, correctionText, denyReason, registeredLabel } from '../src/messages.ts'
+import { JUDGE_SYSTEM, correctionText, denyReason, directiveSectionText, directiveText, registeredLabel } from '../src/messages.ts'
 import type { LanguageProfile } from '../src/types.ts'
 import type { ClassifyResult } from '../src/classify.ts'
 
@@ -44,5 +44,26 @@ describe('fixed texts', () => {
     expect(denial).toContain('the text is latin 100%')
     expect(denial).toContain('it must be written in English')
     expect(JUDGE_SYSTEM).toContain('Answer with exactly one word')
+  })
+})
+
+describe('primary-language wording', () => {
+  it('names the primary language in every text when the profile requires one', () => {
+    const directive = directiveText('TestCOL', 'TestPRI')
+    expect(directive.startsWith('Reply mainly in TestPRI; English words and technical terms are welcome.')).toBe(true)
+    expect(directive).toContain('Think and reason in English')
+    const section = directiveSectionText('TestCOL', 'TestPRI')
+    expect(section).toContain('Write every user-facing answer mainly in TestPRI; English words and technical terms are welcome.')
+    const correction = correctionText('chat', 'TestCOL', RESULT, 'TestPRI')
+    expect(correction).toContain('Rewrite the complete answer mainly in TestPRI; English words and technical terms are welcome.')
+    expect(correction).toContain('not written in the required language: TestCOL')
+    const denial = denyReason('docs-en', 'TestCOL', RESULT, 'TestPRI')
+    expect(denial).toContain('Rewrite the text mainly in TestPRI; English words and technical terms are welcome.')
+    expect(denial).toContain('it must be written in TestCOL')
+  })
+
+  it('keeps the single-language wording when no primary language is set', () => {
+    expect(directiveText('TestCOL')).toBe('Reply in TestCOL. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.')
+    expect(directiveSectionText('Test')).toBe('Think and reason in English; only the answer to the user follows the required language. Write every user-facing answer in Test. Code, identifiers, file paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).')
   })
 })

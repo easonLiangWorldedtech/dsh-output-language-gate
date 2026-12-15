@@ -80,7 +80,7 @@ A reply check that fails prepends one correction UserMessage in the same turn (a
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The Service ([src/index.ts](src/index.ts)) watches three surfaces through documented extension points: `agent/pre-step` prepends the per-Session language directive (re-sent only when the need changes; the need record is a durable session projection (`langGateDirective`), so a host restart or a Session object rebuilt between turns keeps it) and any correction before the next model call, `agent/turn-stopping` steers a correction when the turn ends without one (a per-turn mark keeps each turn to one correction), and `tools/pre-execute` denies the call. Precedence is the Session selection (projection `langGate`, state version 1), then the matched route entry, then the enabled check's language and register, over the volatile deployment defaults (`defaultLanguage`, `defaultRegister`); an explicit Session selection also bypasses the scope. Checks compile at load: unknown ids, orphaned configuration, duplicate patterns, and undefined surfaces fail loud. After a live `enable` edit the list recompiles leniently — unknown and duplicated ids are skipped with a warning — and `scope` is read per decision, so both follow Settings writes without a remount. Classification ([src/classify.ts](src/classify.ts)) measures script shares, Simplified-only characters, and register markers against configurable bounds (`classifier`); the optional judge ([src/judge.ts](src/judge.ts)) arbitrates `gray` borderline verdicts or every `always` violation and fails open or closed through its `onError` policy. Scope (`providers`, `models`, `workspaces`, `entries`) keeps the gate off routes it should not police; configured entries admit their exact routes and carry per-route reply detail. Every contribution is registered through `ctx.effect`/`ctx.on`, so HMR disposal removes all listeners.
+The Service ([src/index.ts](src/index.ts)) watches three surfaces through documented extension points: `agent/pre-step` prepends the per-Session language directive (re-sent only when the need changes; the need record is a durable session projection (`langGateDirective`), so a host restart or a Session object rebuilt between turns keeps it) and any correction before the next model call, `agent/turn-stopping` steers a correction when the turn ends without one (a per-turn mark keeps each turn to one correction), and `tools/pre-execute` denies the call. Precedence is the Session selection (projection `langGate`, state version 1), then the matched route entry, then the enabled check's language and register, over the volatile deployment defaults (`defaultLanguage`, `defaultRegister`); an explicit Session selection also bypasses the scope. Checks compile at load: unknown ids, orphaned configuration, duplicate patterns, and undefined surfaces fail loud. After a live `enable` edit the list recompiles leniently — unknown and duplicated ids are skipped with a warning — and `scope` is read per decision, so both follow Settings writes without a remount. Classification ([src/classify.ts](src/classify.ts)) measures script shares, Simplified-only characters, and register markers against configurable bounds (`classifier`); the optional judge ([src/judge.ts](src/judge.ts)) arbitrates `gray` borderline verdicts or every `always` violation and fails open or closed through its `onError` policy. Scope (`providers`, `models`, `workspaces`, `entries`) keeps the gate off routes it should not police; configured entries admit their exact routes and carry per-route reply detail.Through `ctx.inject(['systemPrompt'])` it also registers a system-prompt section (`output-language-gate`) that pins the reasoning language and follows the effective reply language, withdrawn with empty text when the Session is unpoliced or has no reply check. Every contribution is registered through `ctx.effect`/`ctx.on`, so HMR disposal removes all listeners.
 
 </details>
 
@@ -90,7 +90,6 @@ The Service ([src/index.ts](src/index.ts)) watches three surfaces through docume
 
 ## Further Exploration
 
-- [Language gate Agent Note](../../../.agents/notes/implemented/architecture/2026-12-06-output-language-gate.md) — why the reply surface corrects while write and command surfaces deny.
 - [guard family map](../README.md) — the sibling loop/tool guards and how the family composes.
 - [Generated configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-output-language-gate) — every accepted field of the plugin config.
 
@@ -104,7 +103,13 @@ The Service ([src/index.ts](src/index.ts)) watches three surfaces through docume
 
 #### What the model sees
 
-Each Session begins with one short directive UserMessage stating the required language, register, and the Arabic-numeral rule; the gate re-sends it only when the language need changes (a chip, `/lang`, an entry language, or admission change) — a correction never re-sends it — and stops while replies comply. The record is a durable session projection, so a host restart or a Session object rebuilt between turns (rehydration) keeps it — a restarted host does not re-send it. It costs one short message per Session plus one per need change, not per turn, and does not consume the correction budget. When a reply check fails and the per-turn correction budget remains, the gate prepends a correction UserMessage to the next request; when a write or command check fails, the denial reason replaces the call's result. The judge, when configured, receives a single-turn classification request with the fixed system instruction below. Code, identifiers, file paths, commands, and quoted output never count as prose.
+The gate also registers one system-prompt section (`output-language-gate`) placed just after the deployment persona prefix: it states in system voice that reasoning stays in English while the user-facing answer follows the required language, and it is withdrawn (empty text) whenever the Session is unpoliced or has no reply check. Each Session begins with one short directive UserMessage stating the required language, register, and the Arabic-numeral rule; the gate re-sends it only when the language need changes (a chip, `/lang`, an entry language, or admission change) — a correction never re-sends it — and stops while replies comply. The record is a durable session projection, so a host restart or a Session object rebuilt between turns (rehydration) keeps it — a restarted host does not re-send it. It costs one short message per Session plus one per need change, not per turn, and does not consume the correction budget. When a reply check fails and the per-turn correction budget remains, the gate prepends a correction UserMessage to the next request; when a write or command check fails, the denial reason replaces the call's result. The judge, when configured, receives a single-turn classification request with the fixed system instruction below. Code, identifiers, file paths, commands, and quoted output never count as prose.
+
+##### System section template
+
+```markdown
+Think and reason in English; only the answer to the user follows the required language. Write every user-facing answer in <label>. Code, identifiers, file paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000).
+```
 
 ##### Directive template
 
@@ -124,6 +129,14 @@ Your previous message to the user was not written in the required language: <lab
 language gate rejected this call for check "<id>": the text is <detail>; it must be written in <label>. Rewrite the text in <label>. Code, identifiers, paths, commands, and quoted output stay as-is.
 ```
 
+##### Primary-language variant template
+
+```markdown
+Reply mainly in <primary label>; English words and technical terms are welcome. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.
+```
+
+A profile with `primaryLabel` names one dominant language; the built-in `zh-hk+en` profile is defined that way, so a `zh-hk+en` reply keeps Traditional Chinese characters at least half of the counted prose: Chinese-led prose that mixes in English terms passes and an all-English answer fails the script rule and is corrected. The texts then replace their request sentence: the system section states `Write every user-facing answer mainly in <primary label>; English words and technical terms are welcome.`, the correction `Rewrite the complete answer mainly in <primary label>; English words and technical terms are welcome.`, and the denial `Rewrite the text mainly in <primary label>; English words and technical terms are welcome.` Custom profiles may set `primaryLabel` with any share bounds.
+
 ##### Judge system instruction
 
 ```markdown
@@ -132,11 +145,11 @@ You check whether a piece of text is written in one required language and regist
 
 #### Token effect
 
-Conditional. The directive enters each Session once, plus once per language-need change; the correction enters the next request only when a reply check fails and the budget remains; the judge adds one independent single-turn request per `gray` borderline or `always` violation when a judge route is configured. Zero-direct effect when the gate is inactive for the route, the reply passes, or the budget is spent.
+Conditional. The directive enters each Session once, plus once per language-need change; the correction enters the next request only when a reply check fails and the budget remains; the judge adds one independent single-turn request per `gray` borderline or `always` violation when a judge route is configured. Zero-direct effect when the gate is inactive for the route, the reply passes, or the budget is spent. The system section holds fixed text in the system prompt while the gate polices the Session, and it leaves when withdrawn.
 
 #### KV Cache effect
 
-Append-only. The correction appends to the request message list; the system prompt and history prefix stay stable, so reuse breaks only after the append point. The judge request is independent of the turn's cache and never touches it.
+Append-only. The correction appends to the request message list; the history prefix stays stable, so reuse breaks only after the append point. The system prompt itself changes only when the language need changes, because the gate's section text follows the effective language. The judge request is independent of the turn's cache and never touches it.
 
 ## Known Limitations and Deferred Work
 
@@ -147,7 +160,7 @@ Append-only. The correction appends to the request message list; the system prom
 - **Judge latency** — `always` judges every violation with one extra model call; choose `gray` or a fast judge route when latency matters.
 - **Command checks inspect declared captures only** — a command check reads the `commandPattern` capture; commands outside the pattern are unchecked.
 - **Short replies pass** — prose under `classifier.minProseChars` is too short to judge and fails open.
-- **The directive is a hint, not enforcement** — the model may still write numerals in words despite the Arabic-numeral sentence; the classifier measures script shares and register markers, not numeral notation.
+- **The directive and the system section are hints, not enforcement** — the model may still write numerals in words despite the Arabic-numeral sentence; the classifier measures script shares and register markers, not numeral notation.
 
 <a id="dev-note"></a>
 

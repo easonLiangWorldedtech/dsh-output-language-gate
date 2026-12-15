@@ -4,8 +4,9 @@
  * per Session and corrected within the turn), written files and command
  * payloads (refused before the
  * effect) — and one auxiliary judge arbitrates only borderline verdicts. The
- * service also owns the Session-scoped selection, its projection, the Remote
- * the client calls, and the `/lang` command.
+ * service also owns the Session-scoped selection, its projection, the
+ * system-prompt section that fixes the reasoning language, the Remote the
+ * client calls, and the `/lang` command.
  *
  * @module @deepseek-ai/dsh-output-language-gate
  */
@@ -20,23 +21,60 @@ import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
-import type { Session, SessionEvent, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
+import type {
+  Session,
+  SessionEvent,
+  SessionId,
+  UserMessage,
+} from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import {
+  Remote,
+  RemoteError,
+  TypertRemoteService,
+} from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { BUILTIN_CHECKS, compileChecks, compileChecksLive, defaultTools } from './checks.ts'
+import {
+  BUILTIN_CHECKS,
+  compileChecks,
+  compileChecksLive,
+  defaultTools,
+} from './checks.ts'
 import type { CompiledCheck } from './checks.ts'
 import { classify, DEFAULT_CLASSIFIER } from './classify.ts'
 import type { ClassifierConfig, ClassifyResult } from './classify.ts'
 import { judgeFailOpen, runLanguageJudge } from './judge.ts'
 import type { JudgeSettings } from './judge.ts'
 import { mergeLanguages } from './languages.ts'
-import { correctionText, denyReason, directiveText, registeredLabel } from './messages.ts'
-import { commandPayload, matchPaths, matchWorkspace, stringField, wildcardToRegExp, writePayloads } from './rules.ts'
+import {
+  correctionText,
+  denyReason,
+  directiveSectionText,
+  directiveText,
+  registeredLabel,
+} from './messages.ts'
+import {
+  commandPayload,
+  matchPaths,
+  matchWorkspace,
+  stringField,
+  wildcardToRegExp,
+  writePayloads,
+} from './rules.ts'
 import type {
-  CheckDefinition, CheckJudgeMode, LangGateCatalog, LangGateDirectiveState, LangGateOption, LangGateSelection,
-  LangGateSelectionRequest, LanguageProfile, RegisterKind, RegisterProfile, ScopeEntry,
+  CheckDefinition,
+  CheckJudgeMode,
+  LangGateCatalog,
+  LangGateDirectiveState,
+  LangGateOption,
+  LangGateSelection,
+  LangGateSelectionRequest,
+  LanguageProfile,
+  RegisterKind,
+  RegisterProfile,
+  ScopeEntry,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -115,18 +153,28 @@ const EMPTY_SELECTION: LangGateSelection = {
   register: null,
 }
 
-const selectionSchema: zod.ZodType<LangGateSelection> = zod.object({
-  enabled: zod.boolean().nullable(),
-  language: zod.string().nullable(),
-  register: zod.union([zod.literal('colloquial'), zod.literal('formal'), zod.literal('any'), zod.null()]),
-}).strict()
+const selectionSchema: zod.ZodType<LangGateSelection> = zod
+  .object({
+    enabled: zod.boolean().nullable(),
+    language: zod.string().nullable(),
+    register: zod.union([
+      zod.literal('colloquial'),
+      zod.literal('formal'),
+      zod.literal('any'),
+      zod.null(),
+    ]),
+  })
+  .strict()
 
-const directiveStateSchema: zod.ZodType<LangGateDirectiveState> = zod.object({
-  key: zod.string().nullable(),
-}).strict()
+const directiveStateSchema: zod.ZodType<LangGateDirectiveState> = zod
+  .object({
+    key: zod.string().nullable(),
+  })
+  .strict()
 
 /* v8 ignore next -- every throwing callee in this package throws Error; the LLM service wraps foreign throws before the judge catch */
-const languageError = (error: unknown): string => error instanceof Error ? error.message : String(error)
+const languageError = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 /**
  * One-event selection transition for the `langGate` projection. Unrelated
@@ -136,7 +184,10 @@ const languageError = (error: unknown): string => error instanceof Error ? error
  * @param event - one committed Session event.
  * @returns the next selection, or the same reference.
  */
-function applySelectionEvent(state: LangGateSelection, event: SessionEvent): LangGateSelection {
+function applySelectionEvent(
+  state: LangGateSelection,
+  event: SessionEvent,
+): LangGateSelection {
   if (event.type !== 'lang-gate/selection') return state
   return {
     enabled: event.data.enabled,
@@ -154,7 +205,10 @@ function applySelectionEvent(state: LangGateSelection, event: SessionEvent): Lan
  * @param event - one committed Session event.
  * @returns the next directive state, or the same reference.
  */
-function applyDirectiveEvent(state: LangGateDirectiveState, event: SessionEvent): LangGateDirectiveState {
+function applyDirectiveEvent(
+  state: LangGateDirectiveState,
+  event: SessionEvent,
+): LangGateDirectiveState {
   if (event.type !== 'lang-gate/directive') return state
   return { key: event.data.key }
 }
@@ -166,7 +220,9 @@ function applyDirectiveEvent(state: LangGateDirectiveState, event: SessionEvent)
  * @param config - the configured judge block.
  * @returns the resolved settings, or undefined when no judge was configured.
  */
-function resolveJudge(config: JudgeConfig | undefined): JudgeSettings | undefined {
+function resolveJudge(
+  config: JudgeConfig | undefined,
+): JudgeSettings | undefined {
   if (config === undefined) return undefined
   const configured =
     config.provider !== undefined ||
@@ -185,7 +241,9 @@ function resolveJudge(config: JudgeConfig | undefined): JudgeSettings | undefine
   return {
     provider: config.provider,
     model: config.model,
-    ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
+    ...(config.reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: config.reasoningEffort }),
     ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
     ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
     onError: config.onError ?? 'allow',
@@ -206,52 +264,135 @@ export class OutputLanguageGate extends TypertRemoteService {
   static Config = z.object({
     enabled: z.boolean().default(true).volatile(),
     defaultLanguage: z.string().default('zh-hk').volatile(),
-    defaultRegister: z.union(['colloquial', 'formal', 'any'] as const).default('colloquial').volatile(),
+    defaultRegister: z
+      .union(['colloquial', 'formal', 'any'] as const)
+      .default('colloquial')
+      .volatile(),
     replyCorrectionsPerTurn: z.number().step(1).min(1).default(1),
     enable: z.array(z.string()).default([]).volatile(),
-    checks: z.dict(z.object({
-      surface: z.union(['reply', 'write', 'command'] as const).required(),
-      language: z.string().required(),
-      register: (z.union(['colloquial', 'formal', 'any'] as const) as z<RegisterKind | undefined>).default(undefined),
-      action: (z.union(['correct', 'block'] as const) as z<'correct' | 'block' | undefined>).default(undefined),
-      tools: (z.array(z.string()) as z<readonly string[] | undefined>).default(undefined),
-      paths: (z.array(z.string()) as z<readonly string[] | undefined>).default(undefined),
-      commandPattern: (z.string() as z<string | undefined>).default(undefined),
-      judge: (z.union(['off', 'gray', 'always'] as const) as z<CheckJudgeMode | undefined>).default(undefined),
-    })).default({}),
-    languages: z.dict(z.object({
-      label: z.string().required(),
-      components: z.array(z.object({
-        script: z.union(['han', 'latin', 'kana', 'hangul', 'cyrillic'] as const).required(),
-        minShare: z.number().min(0).max(1),
-        maxShare: z.number().min(0).max(1),
-      })).required(),
-      traditionalOnly: z.boolean(),
-      registers: z.object({
-        colloquial: (REGISTER_SCHEMA as z<RegisterProfile | undefined>).default(undefined),
-        formal: (REGISTER_SCHEMA as z<RegisterProfile | undefined>).default(undefined),
-      }),
-    })).default({}),
-    scope: z.object({
-      providers: z.array(z.string()).default([]).volatile(),
-      models: z.array(z.string()).default([]).volatile(),
-      workspaces: z.array(z.string()).default([]).volatile(),
-      entries: z.array(z.object({
-        provider: z.string().required(),
-        model: z.string().required(),
-        language: (z.string() as z<string | undefined>).default(undefined),
-        register: (z.union(['colloquial', 'formal', 'any'] as const) as z<RegisterKind | undefined>).default(undefined),
-        enable: (z.array(z.string()) as z<readonly string[] | undefined>).default(undefined),
-      })).default([]).volatile(),
-    }).default({ providers: [], models: [], workspaces: [], entries: [] }),
-    classifier: z.object({
-      minProseChars: z.number().step(1).min(1).default(DEFAULT_CLASSIFIER.minProseChars),
-      simplifiedHitLimit: z.number().step(1).min(1).default(DEFAULT_CLASSIFIER.simplifiedHitLimit),
-      strayScriptShare: z.number().min(0).max(1).default(DEFAULT_CLASSIFIER.strayScriptShare),
-      colloquialMinHits: z.number().step(1).min(1).default(DEFAULT_CLASSIFIER.colloquialMinHits),
-      formalColloquialLimit: z.number().step(1).min(0).default(DEFAULT_CLASSIFIER.formalColloquialLimit),
-      grayZone: z.number().min(0).max(1).default(DEFAULT_CLASSIFIER.grayZone),
-    }).default(DEFAULT_CLASSIFIER),
+    checks: z
+      .dict(
+        z.object({
+          surface: z.union(['reply', 'write', 'command'] as const).required(),
+          language: z.string().required(),
+          register: (
+            z.union(['colloquial', 'formal', 'any'] as const) as z<
+              RegisterKind | undefined
+            >
+          ).default(undefined),
+          action: (
+            z.union(['correct', 'block'] as const) as z<
+              'correct' | 'block' | undefined
+            >
+          ).default(undefined),
+          tools: (
+            z.array(z.string()) as z<readonly string[] | undefined>
+          ).default(undefined),
+          paths: (
+            z.array(z.string()) as z<readonly string[] | undefined>
+          ).default(undefined),
+          commandPattern: (z.string() as z<string | undefined>).default(
+            undefined,
+          ),
+          judge: (
+            z.union(['off', 'gray', 'always'] as const) as z<
+              CheckJudgeMode | undefined
+            >
+          ).default(undefined),
+        }),
+      )
+      .default({}),
+    languages: z
+      .dict(
+        z.object({
+          label: z.string().required(),
+          primaryLabel: (z.string() as z<string | undefined>).default(undefined),
+          components: z
+            .array(
+              z.object({
+                script: z
+                  .union([
+                    'han',
+                    'latin',
+                    'kana',
+                    'hangul',
+                    'cyrillic',
+                  ] as const)
+                  .required(),
+                minShare: z.number().min(0).max(1),
+                maxShare: z.number().min(0).max(1),
+              }),
+            )
+            .required(),
+          traditionalOnly: z.boolean(),
+          registers: z.object({
+            colloquial: (
+              REGISTER_SCHEMA as z<RegisterProfile | undefined>
+            ).default(undefined),
+            formal: (REGISTER_SCHEMA as z<RegisterProfile | undefined>).default(
+              undefined,
+            ),
+          }),
+        }),
+      )
+      .default({}),
+    scope: z
+      .object({
+        providers: z.array(z.string()).default([]).volatile(),
+        models: z.array(z.string()).default([]).volatile(),
+        workspaces: z.array(z.string()).default([]).volatile(),
+        entries: z
+          .array(
+            z.object({
+              provider: z.string().required(),
+              model: z.string().required(),
+              language: (z.string() as z<string | undefined>).default(
+                undefined,
+              ),
+              register: (
+                z.union(['colloquial', 'formal', 'any'] as const) as z<
+                  RegisterKind | undefined
+                >
+              ).default(undefined),
+              enable: (
+                z.array(z.string()) as z<readonly string[] | undefined>
+              ).default(undefined),
+            }),
+          )
+          .default([])
+          .volatile(),
+      })
+      .default({ providers: [], models: [], workspaces: [], entries: [] }),
+    classifier: z
+      .object({
+        minProseChars: z
+          .number()
+          .step(1)
+          .min(1)
+          .default(DEFAULT_CLASSIFIER.minProseChars),
+        simplifiedHitLimit: z
+          .number()
+          .step(1)
+          .min(1)
+          .default(DEFAULT_CLASSIFIER.simplifiedHitLimit),
+        strayScriptShare: z
+          .number()
+          .min(0)
+          .max(1)
+          .default(DEFAULT_CLASSIFIER.strayScriptShare),
+        colloquialMinHits: z
+          .number()
+          .step(1)
+          .min(1)
+          .default(DEFAULT_CLASSIFIER.colloquialMinHits),
+        formalColloquialLimit: z
+          .number()
+          .step(1)
+          .min(0)
+          .default(DEFAULT_CLASSIFIER.formalColloquialLimit),
+        grayZone: z.number().min(0).max(1).default(DEFAULT_CLASSIFIER.grayZone),
+      })
+      .default(DEFAULT_CLASSIFIER),
     ignorePatterns: z.array(z.string()).default([]),
     judge: z.object({
       provider: z.string(),
@@ -272,11 +413,24 @@ export class OutputLanguageGate extends TypertRemoteService {
   private readonly classifier: ClassifierConfig
   private readonly ignorePatterns: string[]
   private readonly judge: JudgeSettings | undefined
-  private scopeCache: { providers: RegExp[]; models: RegExp[]; workspaces: readonly string[]; entries: readonly ScopeEntry[] } | undefined
+  private scopeCache:
+    | {
+      providers: RegExp[]
+      models: RegExp[]
+      workspaces: readonly string[]
+      entries: readonly ScopeEntry[]
+    }
+    | undefined
   private scopeKey: string | undefined
   private scopeWarned = false
-  private readonly lastReply = new WeakMap<Session, { turn: number; text: string }>()
-  private readonly budget = new WeakMap<Session, { turn: number; used: number }>()
+  private readonly lastReply = new WeakMap<
+    Session,
+    { turn: number; text: string }
+  >()
+  private readonly budget = new WeakMap<
+    Session,
+    { turn: number; used: number }
+  >()
   private readonly marks = new WeakMap<Session, number>()
   private readonly needs = new Map<SessionId, string>()
   private projectionHandle: ProjectionHandle<LangGateSelection> | undefined
@@ -292,7 +446,9 @@ export class OutputLanguageGate extends TypertRemoteService {
       try {
         new RegExp(pattern, 'u')
       } catch (error: unknown) {
-        throw new Error(`output-language-gate: ignorePatterns entry "${pattern}" does not compile: ${languageError(error)}`)
+        throw new Error(
+          `output-language-gate: ignorePatterns entry "${pattern}" does not compile: ${languageError(error)}`,
+        )
       }
     }
     this.judge = resolveJudge(config.judge)
@@ -304,27 +460,47 @@ export class OutputLanguageGate extends TypertRemoteService {
       )
     }
     const defaultRegister = config.defaultRegister.get()
-    if (defaultRegister !== 'any' && defaultProfile.registers?.[defaultRegister] === undefined) {
-      throw new Error(`output-language-gate: defaultRegister "${defaultRegister}" is not defined by language "${defaultLanguage}"`)
+    if (
+      defaultRegister !== 'any' &&
+      defaultProfile.registers?.[defaultRegister] === undefined
+    ) {
+      throw new Error(
+        `output-language-gate: defaultRegister "${defaultRegister}" is not defined by language "${defaultLanguage}"`,
+      )
     }
-    if (!Number.isInteger(config.replyCorrectionsPerTurn) || config.replyCorrectionsPerTurn < 1) {
-      throw new Error('output-language-gate: replyCorrectionsPerTurn must be an integer >= 1')
+    if (
+      !Number.isInteger(config.replyCorrectionsPerTurn) ||
+      config.replyCorrectionsPerTurn < 1
+    ) {
+      throw new Error(
+        'output-language-gate: replyCorrectionsPerTurn must be an integer >= 1',
+      )
     }
     const enable = config.enable.get()
     this.checksKey = JSON.stringify(enable)
     this.checksCache = compileChecks({
-      enable, checks: config.checks, languages: this.languages, judgeAvailable: this.judge !== undefined,
+      enable,
+      checks: config.checks,
+      languages: this.languages,
+      judgeAvailable: this.judge !== undefined,
     })
   }
 
   /** The checks one route enables: the entry list when it names checks, else the deployment list; compiled leniently after a live edit. */
   private checksFor(entry: ScopeEntry | undefined): CompiledCheck[] {
     const routeList = entry?.enable
-    const enable = routeList !== undefined && routeList.length > 0 ? routeList : this.gateConfig.enable.get()
+    const enable =
+      routeList !== undefined && routeList.length > 0
+        ? routeList
+        : this.gateConfig.enable.get()
     const key = JSON.stringify(enable)
-    if (this.checksCache !== undefined && this.checksKey === key) return this.checksCache
+    if (this.checksCache !== undefined && this.checksKey === key)
+      return this.checksCache
     const compiled = compileChecksLive({
-      enable, checks: this.gateConfig.checks, languages: this.languages, judgeAvailable: this.judge !== undefined,
+      enable,
+      checks: this.gateConfig.checks,
+      languages: this.languages,
+      judgeAvailable: this.judge !== undefined,
     })
     for (const problem of compiled.problems) this.ctx.logger.warn(problem)
     this.checksKey = key
@@ -333,14 +509,25 @@ export class OutputLanguageGate extends TypertRemoteService {
   }
 
   /** The scope matchers and route entries: provider and model patterns recompile only when the live scope lists change. */
-  private get scope(): { providers: RegExp[]; models: RegExp[]; workspaces: readonly string[]; entries: readonly ScopeEntry[] } {
+  private get scope(): {
+    providers: RegExp[]
+    models: RegExp[]
+    workspaces: readonly string[]
+    entries: readonly ScopeEntry[]
+  } {
     const providers = this.gateConfig.scope.providers.get()
     const models = this.gateConfig.scope.models.get()
     const workspaces = this.gateConfig.scope.workspaces.get()
     const entries = this.gateConfig.scope.entries.get()
     const key = JSON.stringify([providers, models, workspaces, entries])
-    if (this.scopeCache !== undefined && this.scopeKey === key) return this.scopeCache
-    this.scopeCache = { providers: providers.map(wildcardToRegExp), models: models.map(wildcardToRegExp), workspaces, entries }
+    if (this.scopeCache !== undefined && this.scopeKey === key)
+      return this.scopeCache
+    this.scopeCache = {
+      providers: providers.map(wildcardToRegExp),
+      models: models.map(wildcardToRegExp),
+      workspaces,
+      entries,
+    }
     this.scopeKey = key
     return this.scopeCache
   }
@@ -350,23 +537,41 @@ export class OutputLanguageGate extends TypertRemoteService {
    * routes; otherwise the pattern lists filter. `active()` bypasses this answer
    * for an explicit Session selection, which the user opted into.
    */
-  private scopeGate(agent: Agent): { admitted: boolean; entry: ScopeEntry | undefined } {
+  private scopeGate(agent: Agent): {
+    admitted: boolean
+    entry: ScopeEntry | undefined
+  } {
     const scope = this.scope
     if (scope.entries.length > 0) {
-      if (!this.scopeWarned && (scope.providers.length > 0 || scope.models.length > 0)) {
+      if (
+        !this.scopeWarned &&
+        (scope.providers.length > 0 || scope.models.length > 0)
+      ) {
         this.scopeWarned = true
-        this.ctx.logger.warn('output-language-gate: scope.entries configured; the scope.providers and scope.models patterns stay inert')
+        this.ctx.logger.warn(
+          'output-language-gate: scope.entries configured; the scope.providers and scope.models patterns stay inert',
+        )
       }
       const route = agent.model.current()
-      const entry = route === undefined
-        ? undefined
-        : scope.entries.find(candidate => candidate.provider === route.provider && candidate.model === route.model)
+      const entry =
+        route === undefined
+          ? undefined
+          : scope.entries.find(
+            candidate =>
+              candidate.provider === route.provider &&
+                candidate.model === route.model,
+          )
       return { admitted: entry !== undefined, entry }
     }
     const route = agent.model.current()
-    const providerOk = scope.providers.length === 0 ||
-      (route !== undefined && scope.providers.some(pattern => pattern.test(route.provider)))
-    const modelOk = scope.models.length === 0 || (route !== undefined && scope.models.some(pattern => pattern.test(route.model)))
+    const providerOk =
+      scope.providers.length === 0 ||
+      (route !== undefined &&
+        scope.providers.some(pattern => pattern.test(route.provider)))
+    const modelOk =
+      scope.models.length === 0 ||
+      (route !== undefined &&
+        scope.models.some(pattern => pattern.test(route.model)))
     return { admitted: providerOk && modelOk, entry: undefined }
   }
 
@@ -376,13 +581,16 @@ export class OutputLanguageGate extends TypertRemoteService {
       key: 'langGate',
       stateVersion: 1,
       stateSchema: selectionSchema,
-      init: () => ({ ...EMPTY_SELECTION }), apply: applySelectionEvent, wire: { viewSchema: selectionSchema, view: state => state },
+      init: () => ({ ...EMPTY_SELECTION }),
+      apply: applySelectionEvent,
+      wire: { viewSchema: selectionSchema, view: state => state },
     })
     this.directiveHandle = await ctx.sessionProjections.register({
       key: 'langGateDirective',
       stateVersion: 1,
       stateSchema: directiveStateSchema,
-      init: () => ({ key: null }), apply: applyDirectiveEvent,
+      init: () => ({ key: null }),
+      apply: applyDirectiveEvent,
     })
     ctx.on('session/event', (session, event) => {
       if (event.type === 'assistant/message') {
@@ -393,35 +601,87 @@ export class OutputLanguageGate extends TypertRemoteService {
       }
       if (event.type === 'turn/start') this.budget.delete(session)
     })
-    ctx.on('agent/pre-step', async ({ agent, turn, signal }, next): Promise<PreStepDecision> => {
-      const downstream = await next()
-      if (downstream.kind !== 'enter') return downstream
-      const injected: UserMessage[] = []
-      const directive = this.replyDirective(agent)
-      if (directive !== undefined) injected.push(directive)
-      const correction = await this.replyCorrection(agent, turn, signal)
-      if (correction !== undefined) injected.push(correction)
-      if (injected.length === 0) return downstream
-      return { ...downstream, messages: [...injected, ...downstream.messages] }
-    })
-    ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
-      const correction = await this.replyCorrection(agent, turn, signal)
-      if (correction !== undefined) agent.steer(correction)
-    })
-    ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
-      const downstream = await next()
-      if (downstream.kind === 'deny' || downstream.kind === 'cancel') return downstream
-      return (await this.reviewToolExecution(exec)) ?? downstream
-    })
+    ctx.on(
+      'agent/pre-step',
+      async ({ agent, turn, signal }, next): Promise<PreStepDecision> => {
+        const downstream = await next()
+        if (downstream.kind !== 'enter') return downstream
+        const injected: UserMessage[] = []
+        const directive = this.replyDirective(agent)
+        if (directive !== undefined) injected.push(directive)
+        const correction = await this.replyCorrection(agent, turn, signal)
+        if (correction !== undefined) injected.push(correction)
+        if (injected.length === 0) return downstream
+        return {
+          ...downstream,
+          messages: [...injected, ...downstream.messages],
+        }
+      },
+    )
+    ctx.on(
+      'agent/turn-stopping',
+      async ({ agent, turn, signal }): Promise<void> => {
+        const correction = await this.replyCorrection(agent, turn, signal)
+        if (correction !== undefined) agent.steer(correction)
+      },
+    )
+    ctx.on(
+      'tools/pre-execute',
+      async (exec, next): Promise<PreToolDecision> => {
+        const downstream = await next()
+        if (downstream.kind === 'deny' || downstream.kind === 'cancel')
+          return downstream
+        return (await this.reviewToolExecution(exec)) ?? downstream
+      },
+    )
     ctx.inject(['commands'], (commandCtx) => {
       commandCtx.commands.register({
-        definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-output-language-gate'),
+        definitionId: brandString<CommandDefinitionId>(
+          '@deepseek-ai/dsh-output-language-gate',
+        ),
         name: 'lang',
         description: 'Switch the reply language gate for this session',
         input: { hint: '<off|inherit|languageId> [colloquial|formal]' },
         handler: ({ agent, rawInput }) => this.runLangCommand(agent, rawInput),
       })
     })
+    // The per-turn directive is user-role and can lose to the deployment persona; the
+    // reasoning-language policy needs a system-level section to consistently outrank it.
+    ctx.inject(['systemPrompt'], (promptCtx) => {
+      promptCtx.systemPrompt.section({
+        // Placed directly after the persona prefix, ahead of every policy and tool section.
+        name: 'output-language-gate',
+        order:
+          promptCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') +
+          1,
+        retirement: 'The output-language reply instructions no longer apply.',
+        text: context => this.replySectionText(context),
+      })
+    })
+  }
+
+  /**
+   * Build the system-prompt language policy for the Session being assembled: reasoning
+   * stays in English while the answer follows the effective reply requirement.
+   *
+   * @param context - the assembly context; a section text an unpoliced Session withdraws.
+   * @returns the section text, or an empty string when no Session is being assembled, no
+   *   Agent owns the Session, the gate is inactive for it, or no reply check is enabled.
+   */
+  private replySectionText(context: AssembleContext): string {
+    const session = context.session
+    if (session === undefined) return ''
+    const agent = this.ctx.agents.get(session.id)
+    if (agent === undefined) return ''
+    const selection = this.selectionOf(session)
+    if (!this.active(agent, selection)) return ''
+    const { entry } = this.scopeGate(agent)
+    const check = this.checksFor(entry).find(
+      candidate => candidate.surface === 'reply',
+    )
+    if (check === undefined) return ''
+    const { label, primaryLabel } = this.effective(check, selection, entry)
+    return directiveSectionText(label, primaryLabel)
   }
 
   /**
@@ -432,7 +692,9 @@ export class OutputLanguageGate extends TypertRemoteService {
    */
   selectionOf(session: Session): LangGateSelection {
     if (this.projectionHandle === undefined) {
-      throw new Error('output-language-gate: the selection projection is not ready')
+      throw new Error(
+        'output-language-gate: the selection projection is not ready',
+      )
     }
     return this.projectionHandle.stateOf(session)
   }
@@ -443,13 +705,23 @@ export class OutputLanguageGate extends TypertRemoteService {
    * @param session - the Session whose effective selection is read.
    * @returns enabled, language, and register after the selection, route entry, and defaults are merged.
    */
-  resolve(session: Session): { enabled: boolean; language: string; register: RegisterKind } {
+  resolve(session: Session): {
+    enabled: boolean
+    language: string
+    register: RegisterKind
+  } {
     const selection = this.selectionOf(session)
     const entry = this.entryFor(session)
     return {
       enabled: selection.enabled ?? this.gateConfig.enabled.get(),
-      language: selection.language ?? entry?.language ?? this.gateConfig.defaultLanguage.get(),
-      register: selection.register ?? entry?.register ?? this.gateConfig.defaultRegister.get(),
+      language:
+        selection.language ??
+        entry?.language ??
+        this.gateConfig.defaultLanguage.get(),
+      register:
+        selection.register ??
+        entry?.register ??
+        this.gateConfig.defaultRegister.get(),
     }
   }
 
@@ -473,12 +745,15 @@ export class OutputLanguageGate extends TypertRemoteService {
       const defined =
         registers === undefined
           ? []
-          : (['colloquial', 'formal'] as const).filter(name => registers[name] !== undefined)
+          : (['colloquial', 'formal'] as const).filter(
+            name => registers[name] !== undefined,
+          )
       if (defined.length === 0) {
         options.push({
           id: language,
           label: profile.label,
-          language, register: 'any',
+          language,
+          register: 'any',
         })
         continue
       }
@@ -486,7 +761,8 @@ export class OutputLanguageGate extends TypertRemoteService {
         options.push({
           id: `${language}:${register}`,
           label: registeredLabel(profile, register),
-          language, register,
+          language,
+          register,
         })
       }
     }
@@ -498,7 +774,8 @@ export class OutputLanguageGate extends TypertRemoteService {
       enabled: this.gateConfig.enabled.get(),
       defaultLanguage: this.gateConfig.defaultLanguage.get(),
       defaultRegister: this.gateConfig.defaultRegister.get(),
-      options, checks,
+      options,
+      checks,
     }
   }
 
@@ -514,12 +791,21 @@ export class OutputLanguageGate extends TypertRemoteService {
   setSelection(request: LangGateSelectionRequest): LangGateSelection {
     const session = this.ctx.sessions.get(request.sessionId)
     if (session === undefined) {
-      throw new RemoteError('gateway/bad-request', `output-language-gate: no live session "${request.sessionId}"`, {})
+      throw new RemoteError(
+        'gateway/bad-request',
+        `output-language-gate: no live session "${request.sessionId}"`,
+        {},
+      )
     }
     try {
       return this.set(session, request)
     } catch (error: unknown) {
-      throw new RemoteError('gateway/bad-request', languageError(error), {}, { cause: error })
+      throw new RemoteError(
+        'gateway/bad-request',
+        languageError(error),
+        {},
+        { cause: error },
+      )
     }
   }
 
@@ -531,23 +817,39 @@ export class OutputLanguageGate extends TypertRemoteService {
    * @returns the recorded selection after the write.
    * @throws when the named language or register is unavailable.
    */
-  set(session: Session, request: Omit<LangGateSelectionRequest, 'sessionId'>): LangGateSelection {
+  set(
+    session: Session,
+    request: Omit<LangGateSelectionRequest, 'sessionId'>,
+  ): LangGateSelection {
     const current = this.selectionOf(session)
     const next: LangGateSelection = {
-      enabled: request.enabled === undefined ? current.enabled : request.enabled,
-      language: request.language === undefined ? current.language : request.language,
-      register: request.register === undefined ? current.register : request.register,
+      enabled:
+        request.enabled === undefined ? current.enabled : request.enabled,
+      language:
+        request.language === undefined ? current.language : request.language,
+      register:
+        request.register === undefined ? current.register : request.register,
     }
     if (next.language !== null && this.languages[next.language] === undefined) {
-      throw new Error(`output-language-gate: unknown language "${next.language}" (${Object.keys(this.languages).sort().join(', ')})`)
+      throw new Error(
+        `output-language-gate: unknown language "${next.language}" (${Object.keys(this.languages).sort().join(', ')})`,
+      )
     }
     const profile = this.profileOf(next.language).profile
-    if (next.register !== null && next.register !== 'any' && profile.registers?.[next.register] === undefined) {
+    if (
+      next.register !== null &&
+      next.register !== 'any' &&
+      profile.registers?.[next.register] === undefined
+    ) {
       throw new Error(
         `output-language-gate: language "${next.language ?? this.gateConfig.defaultLanguage.get()}" does not define register "${next.register}"`,
       )
     }
-    if (next.enabled === current.enabled && next.language === current.language && next.register === current.register) {
+    if (
+      next.enabled === current.enabled &&
+      next.language === current.language &&
+      next.register === current.register
+    ) {
       return current
     }
     session.append('lang-gate/selection', next)
@@ -555,38 +857,66 @@ export class OutputLanguageGate extends TypertRemoteService {
   }
 
   /** The language profile a recorded id names, falling back to the deployment default when stale. */
-  private profileOf(language: string | null): { id: string; profile: LanguageProfile } {
+  private profileOf(language: string | null): {
+    id: string
+    profile: LanguageProfile
+  } {
     if (language !== null) {
       const profile = this.languages[language]
       if (profile !== undefined) return { id: language, profile }
-      this.ctx.logger.warn(`output-language-gate: recorded language "${language}" no longer exists; using the deployment default`)
+      this.ctx.logger.warn(
+        `output-language-gate: recorded language "${language}" no longer exists; using the deployment default`,
+      )
     }
     const id = this.gateConfig.defaultLanguage.get()
     const profile = this.languages[id]
     /* v8 ignore next -- defaultLanguage is validated against the language table at load, so the fallback profile always exists */
     if (profile === undefined)
-      throw new Error(`output-language-gate: default language "${id}" does not exist`)
+      throw new Error(
+        `output-language-gate: default language "${id}" does not exist`,
+      )
     return { id, profile }
   }
 
-  /** Effective language, register, and display label for one check under the route entry's reply overrides. */
-  private effective(check: CompiledCheck, selection: LangGateSelection, entry: ScopeEntry | undefined): {
+  /**
+   * Effective language, register, display label, and primary-language label for
+   * one check under the route entry's reply overrides.
+   */
+  private effective(
+    check: CompiledCheck,
+    selection: LangGateSelection,
+    entry: ScopeEntry | undefined,
+  ): {
     profile: LanguageProfile
     register: RegisterKind
     label: string
+    primaryLabel: string | undefined
   } {
-    const language = check.surface === 'reply'
-      ? (selection.language ?? entry?.language ?? check.language)
-      : check.language
+    const language =
+      check.surface === 'reply'
+        ? (selection.language ?? entry?.language ?? check.language)
+        : check.language
     const { profile } = this.profileOf(language)
-    const requested = check.surface === 'reply'
-      ? (selection.register ?? entry?.register ?? check.register)
-      : check.register
+    const requested =
+      check.surface === 'reply'
+        ? (selection.register ?? entry?.register ?? check.register)
+        : check.register
     const register: RegisterKind =
       requested === 'any' || profile.registers?.[requested] === undefined
         ? 'any'
         : requested
-    return { profile, register, label: registeredLabel(profile, register) }
+    const label = registeredLabel(profile, register)
+    return {
+      profile,
+      register,
+      label,
+      // The resolved label ends with the register label; the primary-language
+      // label carries the same suffix.
+      primaryLabel:
+        profile.primaryLabel === undefined
+          ? undefined
+          : `${profile.primaryLabel}${label.slice(profile.label.length)}`,
+    }
   }
 
   /**
@@ -594,7 +924,10 @@ export class OutputLanguageGate extends TypertRemoteService {
    * true or a recorded language) admits regardless of scope, because the user
    * opted in; otherwise the scope filters and the deployment switch masters both.
    */
-  private active(agent: Agent | undefined, selection: LangGateSelection): boolean {
+  private active(
+    agent: Agent | undefined,
+    selection: LangGateSelection,
+  ): boolean {
     /* v8 ignore next -- both callers pass the loop's defined Agent */
     if (agent === undefined) return false
     if (!(selection.enabled ?? this.gateConfig.enabled.get())) return false
@@ -603,7 +936,11 @@ export class OutputLanguageGate extends TypertRemoteService {
       const scope = this.scope
       if (scope.workspaces.length > 0) {
         const directory = this.workingDirectory(agent.session)
-        if (directory === undefined || !scope.workspaces.some(glob => matchWorkspace(glob, directory))) return false
+        if (
+          directory === undefined ||
+          !scope.workspaces.some(glob => matchWorkspace(glob, directory))
+        )
+          return false
       }
     }
     return true
@@ -620,29 +957,53 @@ export class OutputLanguageGate extends TypertRemoteService {
   }
 
   /** Classify one text, then let the configured judge arbitrate a borderline verdict. */
-  private async evaluate(check: CompiledCheck, session: Session, text: string, signal: AbortSignal, selection: LangGateSelection,
-    entry: ScopeEntry | undefined): Promise<ClassifyResult> {
-    const { profile, register, label } = this.effective(check, selection, entry)
-    const result = classify(text, profile, register, this.classifier, this.ignorePatterns)
+  private async evaluate(
+    check: CompiledCheck,
+    session: Session,
+    text: string,
+    signal: AbortSignal,
+    selection: LangGateSelection,
+    entry: ScopeEntry | undefined,
+  ): Promise<ClassifyResult> {
+    const { profile, register, label } = this.effective(
+      check,
+      selection,
+      entry,
+    )
+    const result = classify(
+      text,
+      profile,
+      register,
+      this.classifier,
+      this.ignorePatterns,
+    )
     if (result.ok) return result
     const judge = this.judge
     if (judge === undefined || check.judge === 'off') return result
     if (check.judge === 'gray' && !result.borderline) return result
     try {
       const outcome = await runLanguageJudge(this.ctx, judge, {
-        label, text, session, signal,
+        label,
+        text,
+        session,
+        signal,
       })
       session.append('lang-gate/judge', {
         checkId: check.id,
         provider: judge.provider,
         model: judge.model,
-        text: text.length > JUDGE_TEXT_LIMIT ? text.slice(0, JUDGE_TEXT_LIMIT) : text,
+        text:
+          text.length > JUDGE_TEXT_LIMIT
+            ? text.slice(0, JUDGE_TEXT_LIMIT)
+            : text,
         verdict: outcome.verdict,
         response: outcome.response,
       })
       return outcome.verdict === 'pass' ? { ...result, ok: true } : result
     } catch (error: unknown) {
-      this.ctx.logger.warn(`output-language-gate: judge failed for check "${check.id}": ${languageError(error)}`)
+      this.ctx.logger.warn(
+        `output-language-gate: judge failed for check "${check.id}": ${languageError(error)}`,
+      )
       return judgeFailOpen(judge) ? { ...result, ok: true } : result
     }
   }
@@ -657,26 +1018,50 @@ export class OutputLanguageGate extends TypertRemoteService {
    *   the turn already carries one, the turn's correction budget is spent, or the gate is
    *   inactive for this Session.
    */
-  private async replyCorrection(agent: Agent, turn: number, signal: AbortSignal): Promise<UserMessage | undefined> {
+  private async replyCorrection(
+    agent: Agent,
+    turn: number,
+    signal: AbortSignal,
+  ): Promise<UserMessage | undefined> {
     const session = agent.session
     const selection = this.selectionOf(session)
     if (!this.active(agent, selection)) return undefined
     const { entry } = this.scopeGate(agent)
-    const check = this.checksFor(entry).find(candidate => candidate.surface === 'reply')
+    const check = this.checksFor(entry).find(
+      candidate => candidate.surface === 'reply',
+    )
     if (check === undefined) return undefined
     const cached = this.lastReply.get(session)
-    if (cached === undefined || cached.turn !== turn || cached.text.trim().length === 0) return undefined
+    if (
+      cached === undefined ||
+      cached.turn !== turn ||
+      cached.text.trim().length === 0
+    )
+      return undefined
     const recorded = this.budget.get(session)
-    const used = recorded !== undefined && recorded.turn === turn ? recorded.used : 0
+    const used =
+      recorded !== undefined && recorded.turn === turn ? recorded.used : 0
     if (used >= this.gateConfig.replyCorrectionsPerTurn) return undefined
     if (this.marks.get(session) === turn) return undefined
-    const result = await this.evaluate(check, session, cached.text, signal, selection, entry)
+    const result = await this.evaluate(
+      check,
+      session,
+      cached.text,
+      signal,
+      selection,
+      entry,
+    )
     if (result.ok) return undefined
     this.marks.set(session, turn)
     this.budget.set(session, { turn, used: used + 1 })
-    const { label } = this.effective(check, selection, entry)
+    const { label, primaryLabel } = this.effective(check, selection, entry)
     return createUserMessage({
-      content: [{ type: 'text', text: correctionText(check.id, label, result) }],
+      content: [
+        {
+          type: 'text',
+          text: correctionText(check.id, label, result, primaryLabel),
+        },
+      ],
       source: {
         kind: 'output-language-gate',
         form: 'notice',
@@ -705,22 +1090,29 @@ export class OutputLanguageGate extends TypertRemoteService {
       return undefined
     }
     const { entry } = this.scopeGate(agent)
-    const check = this.checksFor(entry).find(candidate => candidate.surface === 'reply')
+    const check = this.checksFor(entry).find(
+      candidate => candidate.surface === 'reply',
+    )
     if (check === undefined) {
       this.needs.delete(session.id)
       return undefined
     }
-    const { label, register } = this.effective(check, selection, entry)
-    const key = `${label}|${register}|${directiveText(label)}`
+    const { label, register, primaryLabel } = this.effective(
+      check,
+      selection,
+      entry,
+    )
+    const key = `${label}|${register}|${directiveText(label, primaryLabel)}`
     // The projection is the durable record; the bounded map covers the window
     // before init installs the handle.
     /* v8 ignore next 1 -- sessionProjections is a required injection and init awaits registration */
-    const recorded = this.directiveHandle?.stateOf(session).key ?? this.needs.get(session.id)
+    const recorded =
+      this.directiveHandle?.stateOf(session).key ?? this.needs.get(session.id)
     if (recorded === key) return undefined
     this.rememberNeed(session.id, key)
     session.append('lang-gate/directive', { key })
     return createUserMessage({
-      content: [{ type: 'text', text: directiveText(label) }],
+      content: [{ type: 'text', text: directiveText(label, primaryLabel) }],
       source: { kind: 'output-language-gate', form: 'instructions' },
     })
   }
@@ -742,14 +1134,15 @@ export class OutputLanguageGate extends TypertRemoteService {
     }
   }
 
-
   /**
    * Refuse a write or command call whose payload breaks its check.
    *
    * @param exec - the pending tool execution, parented or model-direct.
    * @returns the refusal decision, or undefined when no check objects.
    */
-  private async reviewToolExecution(exec: ToolExecution): Promise<PreToolDecision | undefined> {
+  private async reviewToolExecution(
+    exec: ToolExecution,
+  ): Promise<PreToolDecision | undefined> {
     const agent = exec.agent
     if (agent === undefined) return undefined
     const selection = this.selectionOf(agent.session)
@@ -757,12 +1150,19 @@ export class OutputLanguageGate extends TypertRemoteService {
     const { entry } = this.scopeGate(agent)
     for (const check of this.checksFor(entry)) {
       for (const text of this.toolTexts(check, exec)) {
-        const result = await this.evaluate(check, agent.session, text, exec.signal, selection, entry)
+        const result = await this.evaluate(
+          check,
+          agent.session,
+          text,
+          exec.signal,
+          selection,
+          entry,
+        )
         if (result.ok) continue
-        const { label } = this.effective(check, selection, entry)
+        const { label, primaryLabel } = this.effective(check, selection, entry)
         return {
           kind: 'deny',
-          reason: denyReason(check.id, label, result),
+          reason: denyReason(check.id, label, result, primaryLabel),
           info: { name: 'LANG_GATE', code: 'LANG_GATE_REJECTED' },
         }
       }
@@ -775,7 +1175,11 @@ export class OutputLanguageGate extends TypertRemoteService {
     if (!this.covers(check, exec.name)) return []
     if (check.surface === 'write') {
       const texts: string[] = []
-      for (const payload of writePayloads(exec.name, exec.arguments, defaultTools('write'))) {
+      for (const payload of writePayloads(
+        exec.name,
+        exec.arguments,
+        defaultTools('write'),
+      )) {
         if (check.paths !== undefined && !matchPaths(check.paths, payload.path))
           continue
         texts.push(payload.text)
@@ -792,7 +1196,10 @@ export class OutputLanguageGate extends TypertRemoteService {
   }
 
   /** Apply one slash-command line to a Session. */
-  private runLangCommand(agent: Agent, rawInput: string): { kind: 'success'; text: string } | { kind: 'error'; text: string } {
+  private runLangCommand(
+    agent: Agent,
+    rawInput: string,
+  ): { kind: 'success'; text: string } | { kind: 'error'; text: string } {
     const input = rawInput.trim()
     const session = agent.session
     const available = Object.keys(this.languages).sort()
@@ -810,16 +1217,30 @@ export class OutputLanguageGate extends TypertRemoteService {
       }
       if (input === 'inherit') {
         this.set(session, { enabled: null, language: null, register: null })
-        return { kind: 'success', text: 'language gate follows the deployment defaults' }
+        return {
+          kind: 'success',
+          text: 'language gate follows the deployment defaults',
+        }
       }
       const parts = input.split(/\s+/u)
       const language = parts[0]
       const register = parts[1]
       /* v8 ignore next -- a trimmed non-empty input always splits to a first token */
       if (language === undefined)
-        return { kind: 'error', text: 'usage: /lang <off|inherit|languageId> [colloquial|formal]' }
-      if (register !== undefined && register !== 'colloquial' && register !== 'formal' && register !== 'any') {
-        return { kind: 'error', text: `unknown register "${register}" (available: colloquial, formal, any)` }
+        return {
+          kind: 'error',
+          text: 'usage: /lang <off|inherit|languageId> [colloquial|formal]',
+        }
+      if (
+        register !== undefined &&
+        register !== 'colloquial' &&
+        register !== 'formal' &&
+        register !== 'any'
+      ) {
+        return {
+          kind: 'error',
+          text: `unknown register "${register}" (available: colloquial, formal, any)`,
+        }
       }
       const request: Omit<LangGateSelectionRequest, 'sessionId'> = {
         enabled: true,
@@ -828,7 +1249,10 @@ export class OutputLanguageGate extends TypertRemoteService {
       }
       const next = this.set(session, request)
       /* v8 ignore next -- runLangCommand always requests an explicit language, so the recorded selection carries it */
-      return { kind: 'success', text: `language gate ${next.language ?? language}` }
+      return {
+        kind: 'success',
+        text: `language gate ${next.language ?? language}`,
+      }
     } catch (error: unknown) {
       return { kind: 'error', text: languageError(error) }
     }

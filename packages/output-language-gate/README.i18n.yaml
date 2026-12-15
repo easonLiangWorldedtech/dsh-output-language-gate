@@ -27,11 +27,11 @@
   en: 474c76d17c21ebd6
   zh: 512d7edf9e28fe98
 /deepseek-ai-dsh-output-language-gate/understand-the-implementation:
-  en: 7fd67788ab27418e
-  zh: a8677c100ebd220a
+  en: e780389dabd17314
+  zh: 04dfb3879e03c964
 /deepseek-ai-dsh-output-language-gate/further-exploration:
-  en: 2cfc6c14a0719523
-  zh: 2763a0aa23cf0c67
+  en: 5f244c81b8b1eb3a
+  zh: 9694f6b27cc724b8
 /deepseek-ai-dsh-output-language-gate/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -39,8 +39,11 @@
   en: cd8530c72534ee6b
   zh: 16dbf6046e7e51fd
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees:
-  en: d37f9bb5feb18480
-  zh: 58c4439acf9add16
+  en: d693a9119df982c5
+  zh: 9874981f74e3fa29
+/deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees/system-section-template:
+  en: e28ebf7b90625259
+  zh: 76bf768286401466
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees/directive-template:
   en: 6babcadd6e699636
   zh: b2e3f805eed49685
@@ -50,18 +53,21 @@
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees/denial-reason-template:
   en: d3fa8fbe06ea212c
   zh: 55c991dc769a091d
+/deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees/primary-language-variant-template:
+  en: dd8cf017fea36d82
+  zh: e51c449758097d3c
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/what-the-model-sees/judge-system-instruction:
   en: 338d7918f42eafdb
   zh: 338d7918f42eafdb
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/token-effect:
-  en: 0619d175ae86d41e
-  zh: a80da29f82cf017c
+  en: 908af80887549aa0
+  zh: 68ace2c7d11cc42c
 /deepseek-ai-dsh-output-language-gate/model-experience/request-context-and-condition/kv-cache-effect:
-  en: d07654ebe937db20
-  zh: 80d2080d1ed6e7eb
+  en: 79e3b508997b815b
+  zh: a53eabfb621b689b
 /deepseek-ai-dsh-output-language-gate/known-limitations-and-deferred-work:
-  en: a0722cc77e630eb9
-  zh: 0ac6f829dfd4bca7
+  en: 588fd51e75dbaba5
+  zh: 88ec3b2e0e0daf95
 /deepseek-ai-dsh-output-language-gate/known-limitations-and-deferred-work/dev-note:
   en: f13c5cff0a265828
   zh: cb2df0c1b16c05b6

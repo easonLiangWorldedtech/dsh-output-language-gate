@@ -55,7 +55,8 @@ export const BUILTIN_LANGUAGES: Readonly<Record<string, LanguageProfile>> = {
   },
   'zh-hk+en': {
     label: '繁體中文（香港）＋English',
-    components: [{ script: 'han' }, { script: 'latin' }],
+    primaryLabel: '繁體中文（香港）',
+    components: [{ script: 'han', minShare: 0.5 }, { script: 'latin' }],
     traditionalOnly: true,
     registers: {
       colloquial: {

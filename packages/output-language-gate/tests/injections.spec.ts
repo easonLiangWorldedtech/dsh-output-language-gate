@@ -98,6 +98,7 @@ function registerWrite(ctx: Context): void {
 const DIRECTIVE = 'Reply in 繁體中文（香港）口語. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.'
 const ZH_HK_LABEL = DIRECTIVE.slice('Reply in '.length, DIRECTIVE.indexOf('. Code,'))
 const ZH_HK_KEY = `${ZH_HK_LABEL}|colloquial|${DIRECTIVE}`
+const PRIMARY_DIRECTIVE = `Reply mainly in ${ZH_HK_LABEL}; English words and technical terms are welcome. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.`
 const EN_DIRECTIVE = 'Reply in English. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.'
 
 describe('reply injections', () => {
@@ -162,6 +163,33 @@ describe('reply injections', () => {
     expect(found.corrections).toHaveLength(1)
     expect(found.corrections[0]).toContain('English')
   })
+
+  it('names the primary language when the profile requires a dominant script', async () => {
+    const entries: ScopeEntry[] = [{ provider: 'mock', model: 'mock', language: 'zh-hk+en' }]
+    const { ctx } = await harness([textResponse(ENGLISH), textResponse(CHINESE)], {
+      scope: { providers: [], models: [], workspaces: [], entries },
+    })
+    const agent = await turn(ctx)
+    const found = gateMessages(agent)
+    expect(found.directives).toEqual([PRIMARY_DIRECTIVE])
+    expect(found.corrections).toHaveLength(1)
+    expect(found.corrections[0]).toContain(
+      `Rewrite the complete answer mainly in ${ZH_HK_LABEL}; English words and technical terms are welcome.`,
+    )
+  })
+  it('drops the register suffix from the primary language when the register is any', async () => {
+    const entries: ScopeEntry[] = [
+      { provider: 'mock', model: 'mock', language: 'zh-hk+en', register: 'any' },
+    ]
+    const { ctx } = await harness([textResponse(CHINESE)], {
+      scope: { providers: [], models: [], workspaces: [], entries },
+    })
+    const agent = await turn(ctx)
+    expect(gateMessages(agent).directives).toEqual([
+      `Reply mainly in ${ZH_HK_LABEL.slice(0, -2)}; English words and technical terms are welcome. Code, identifiers, paths, commands, and quoted output stay as-is. Keep numbers, units, sizes, versions, and measurements in Arabic numerals (for example 4096, 39.2 s, 512000). Think and reason in English; only the answer to the user follows the required language.`,
+    ])
+  })
+
   it('directs once per Session while the language need stays unchanged', async () => {
     const { ctx } = await harness([textResponse(CHINESE), textResponse(CHINESE), textResponse(CHINESE)])
     const agent = await turn(ctx)

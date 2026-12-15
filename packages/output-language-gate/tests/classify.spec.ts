@@ -118,10 +118,16 @@ describe('classify', () => {
     expect(headline(result.stats)).toMatch(/Han \d+%, Latin \d+%/)
   })
 
-  it('accepts the combined zh-hk+en profile for mixed prose', () => {
-    const mixed = '呢個 run 會用 local model server，設定喺 config 檔案入面，唔使再改。'
+  it('accepts Chinese-led mixed prose under the combined zh-hk+en profile', () => {
+    const mixed = '呢個 run 嘅設定喺 config 檔案入面，改完即刻生效，唔使再改第二度。'
     expect(classify(mixed, zhHKEn, 'any').ok).toBe(true)
-    expect(classify(mixed, zhHK, 'any').ok).toBe(false)
+  })
+
+  it('rejects English-only prose under the combined zh-hk+en profile', () => {
+    const result = classify(english, zhHKEn, 'any')
+    expect(result.ok).toBe(false)
+    expect(result.kind).toBe('script')
+    expect(result.detail).toContain('needs Han')
   })
 
   it('accepts English prose under the en profile', () => {
